@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gamify — Crossword</title>
+<!--
+  GAMIFY · CROSSWORD FILL (crossword_fill) — bespoke, instance-driven renderer.
+  Loads sessionStorage.gamify_instance:
+    { mechanic:"crossword_fill", title, subject, entries:[ { answer, clue } ] }  (4-8 single words)
+  The renderer OWNS layout: a greedy builder places the longest word, then interlocks
+  each next word at a shared letter; if none fits, it stacks the word on its own row so
+  the grid is always playable. Type letters (physical keyboard or the on-screen keypad):
+  correct locks green + scores with a streak multiplier; wrong shakes red + resets the
+  streak + small penalty and never locks. NO fail state. Fill every cell to win.
+  Subject-neutral fallback if opened with no instance.
+-->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg1:#12100a; --bg2:#2e2713; --ink:#f4efe2; --muted:#c9bd97;
+    --accent:#e6d296; --accent2:#d4b25a; --good:#22c197; --bad:#ff6b6b;
+    --cellbg:#1c1a12; --edge:rgba(255,255,255,.16); --cell:34px;
+  }
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:var(--ink);
+    min-height:100vh;background:radial-gradient(120% 120% at 50% 0%,var(--bg2),var(--bg1) 70%);
+    display:flex;flex-direction:column;align-items:center;padding:16px}
+  a.back{position:fixed;top:10px;left:12px;z-index:9999;color:var(--ink);text-decoration:none;
+    font-weight:600;font-size:14px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:6px 12px}
+  h1{font-size:1.5rem;margin-top:6px;text-align:center}
+  .sub{display:block;font-size:.85rem;color:var(--muted);font-weight:500;margin-top:4px}
+  .hud{display:flex;gap:10px;margin:12px 0}
+  .pill{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:6px 14px;font-weight:700;font-size:.9rem}
+  .stage{width:min(96vw,680px);border-radius:18px;padding:16px;border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.05);display:flex;flex-direction:column;align-items:center}
+  .grid{display:grid;gap:2px;margin:0 auto 6px}
+  .cell{position:relative;width:var(--cell);height:var(--cell);background:var(--cellbg);border:1px solid var(--edge);
+    display:flex;align-items:center;justify-content:center;font-weight:800;font-size:calc(var(--cell)*.5);cursor:pointer;user-select:none}
+  .cell.void{background:transparent;border:0;cursor:default}
+  .cell.active{outline:2px solid var(--accent);outline-offset:-2px;z-index:2}
+  .cell.inword{background:#2a2718}
+  .cell.correct{background:linear-gradient(180deg,var(--good),#149174);color:#04241c;border-color:transparent}
+  .cell.bad{animation:shake .4s ease;color:var(--bad)}
+  .cell .gnum{position:absolute;top:1px;left:2px;font-size:calc(var(--cell)*.26);font-weight:700;color:var(--muted)}
+  @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-4px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+  .clues{display:flex;gap:22px;flex-wrap:wrap;width:100%;margin-top:6px;font-size:.86rem}
+  .clues .col{flex:1;min-width:200px}
+  .clues h3{font-size:.72rem;text-transform:uppercase;letter-spacing:1px;color:var(--accent);margin-bottom:6px}
+  .clues li{list-style:none;margin-bottom:5px;color:var(--muted);cursor:pointer;line-height:1.35}
+  .clues li.done{color:var(--good);text-decoration:line-through}
+  .clues li.sel{color:var(--ink);font-weight:600}
+  .clues b{color:var(--ink)}
+  .keypad{display:grid;grid-template-columns:repeat(9,1fr);gap:5px;width:100%;margin-top:12px}
+  .keypad button{padding:9px 0;border:1px solid var(--edge);background:#241f14;color:var(--ink);border-radius:8px;font-weight:700;cursor:pointer;font-size:.9rem}
+  .keypad button:hover{border-color:var(--accent)}
+  .keypad button.del{grid-column:span 2;background:#3a2418}
+  .toast{min-height:22px;text-align:center;margin-top:10px;font-weight:600;font-size:.95rem;color:var(--muted)}
+  .win{display:none;text-align:center;margin-top:14px}
+  .win.show{display:block}
+  .stars{font-size:2.2rem;letter-spacing:6px}
+  .win h2{font-size:1.6rem;margin:6px 0}
+  .btn{margin-top:14px;border:0;border-radius:12px;cursor:pointer;padding:12px 18px;font-weight:800;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a;font-size:1rem}
+  .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,.25);color:#cfd3ff;margin-left:10px}
+  .confetti{position:fixed;top:-20px;font-size:20px;animation:fall linear forwards;z-index:9998;pointer-events:none}
+  @keyframes fall{to{transform:translateY(105vh) rotate(360deg);opacity:.9}}
+</style>
+</head>
+<body>
+  <a href="../" class="back">‹ Menu</a>
+  <h1><span id="title">Crossword</span><span class="sub" id="subtitle"></span></h1>
+  <div class="hud">
+    <div class="pill">⭐ <span id="score">0</span></div>
+    <div class="pill">🔥 <span id="streak">0</span></div>
+    <div class="pill">✅ <span id="found">0</span>/<span id="total">0</span></div>
+  </div>
+  <div class="stage">
+    <div class="grid" id="grid"></div>
+    <div class="keypad" id="keypad"></div>
+    <div class="clues">
+      <div class="col"><h3>Across</h3><ul id="across"></ul></div>
+      <div class="col"><h3>Down</h3><ul id="down"></ul></div>
+    </div>
+    <div class="toast" id="toast"></div>
+    <div class="win" id="win">
+      <div class="stars" id="stars">★★★</div>
+      <h2 id="winTitle">Solved!</h2>
+      <div id="winSub" style="color:var(--muted)"></div>
+      <div>
+        <button class="btn" id="againBtn">Play again</button>
+        <a href="../" class="btn ghost">Back to menu</a>
+      </div>
+    </div>
+  </div>
+<script>
+(function(){
+  "use strict";
+  function el(id){ return document.getElementById(id); }
+  function isStr(v){ return typeof v==="string" && v.trim().length>0; }
+
+  var FALLBACK = {
+    mechanic:"crossword_fill", title:"Space Terms", subject:"Astronomy",
+    entries:[
+      {answer:"MARS",clue:"The red planet"},
+      {answer:"STAR",clue:"The Sun is one"},
+      {answer:"ORBIT",clue:"Path of a planet around the Sun"},
+      {answer:"COMET",clue:"Icy body with a glowing tail"},
+      {answer:"MOON",clue:"Earth's natural satellite"},
+      {answer:"SOLAR",clue:"___ system: the Sun and its planets"}
+    ]
+  };
+
+  function loadInstance(){
+    var inst=null, raw=null;
+    try{
+      raw=sessionStorage.getItem("gamify_instance");
+      if(raw){
+        var p=JSON.parse(raw);
+        if(p && p.mechanic==="crossword_fill" && Array.isArray(p.entries)){
+          var entries=p.entries.filter(function(e){ return e && isStr(e.answer) && isStr(e.clue) && /^[A-Za-z]+$/.test(e.answer) && e.answer.length>=3 && e.answer.length<=10; });
+          if(entries.length>=4){ p.entries=entries.slice(0,8); inst=p; }
+        }
+      }
+    }catch(e){}
+    try{ if(raw) sessionStorage.removeItem("gamify_instance"); }catch(e){}
+    if(!inst) inst=JSON.parse(JSON.stringify(FALLBACK));
+    return inst;
+  }
+
+  // ---- Greedy crossword layout ----
+  function buildLayout(entries){
+    var words=entries.map(function(e){ return { answer:e.answer.toUpperCase(), clue:e.clue }; });
+    words.sort(function(a,b){ return b.answer.length-a.answer.length; });
+    var occ={}, placements=[];
+    function K(r,c){ return r+","+c; }
+    function canPlace(word,r,c,dir){
+      var dr=dir==='across'?0:1, dc=dir==='across'?1:0, crossings=0;
+      if(occ[K(r-dr,c-dc)]!==undefined) return -1;
+      if(occ[K(r+dr*word.length,c+dc*word.length)]!==undefined) return -1;
+      var pr=dir==='across'?1:0, pc=dir==='across'?0:1;
+      for(var i=0;i<word.length;i++){
+        var rr=r+dr*i, cc=c+dc*i, cur=occ[K(rr,cc)];
+        if(cur!==undefined){ if(cur!==word[i]) return -1; crossings++; }
+        else { if(occ[K(rr-pr,cc-pc)]!==undefined) return -1; if(occ[K(rr+pr,cc+pc)]!==undefined) return -1; }
+      }
+      return crossings;
+    }
+    function place(word,r,c,dir,clue){
+      var dr=dir==='across'?0:1, dc=dir==='across'?1:0, cells=[];
+      for(var i=0;i<word.length;i++){ var rr=r+dr*i, cc=c+dc*i; occ[K(rr,cc)]=word[i]; cells.push({r:rr,c:cc,ch:word[i]}); }
+      placements.push({answer:word,clue:clue,row:r,col:c,dir:dir,cells:cells});
+    }
+    place(words[0].answer,0,0,'across',words[0].clue);
+    for(var w=1;w<words.length;w++){
+      var word=words[w].answer, best=null;
+      var placed=[]; for(var kk in occ){ var pp=kk.split(","); placed.push({r:+pp[0],c:+pp[1],ch:occ[kk]}); }
+      for(var pi=0;pi<placed.length && !best;pi++){
+        for(var i=0;i<word.length && !best;i++){
+          if(word[i]!==placed[pi].ch) continue;
+          var opts=[ {dir:'down',r:placed[pi].r-i,c:placed[pi].c}, {dir:'across',r:placed[pi].r,c:placed[pi].c-i} ];
+          for(var oi=0;oi<opts.length;oi++){ if(canPlace(word,opts[oi].r,opts[oi].c,opts[oi].dir)>=1){ best=opts[oi]; break; } }
+        }
+      }
+      if(best) place(word,best.r,best.c,best.dir,words[w].clue);
+      else {
+        var maxR=-Infinity, minC=Infinity;
+        for(var k2 in occ){ var q=k2.split(","); maxR=Math.max(maxR,+q[0]); minC=Math.min(minC,+q[1]); }
+        place(word,(isFinite(maxR)?maxR:0)+2,(isFinite(minC)?minC:0),'across',words[w].clue);
+      }
+    }
+    var minR=Infinity,minC2=Infinity,maxR2=-Infinity,maxC2=-Infinity;
+    placements.forEach(function(p){ p.cells.forEach(function(cl){ minR=Math.min(minR,cl.r);minC2=Math.min(minC2,cl.c);maxR2=Math.max(maxR2,cl.r);maxC2=Math.max(maxC2,cl.c); }); });
+    var cells={};
+    placements.forEach(function(p){
+      p.row-=minR; p.col-=minC2;
+      p.cells.forEach(function(cl){ cl.r-=minR; cl.c-=minC2; cells[cl.r+","+cl.c]={r:cl.r,c:cl.c,sol:cl.ch}; });
+    });
+    var rows=maxR2-minR+1, cols=maxC2-minC2+1;
+    function has(r,c){ return cells[r+","+c]!==undefined; }
+    var num=0, numberAt={};
+    for(var r=0;r<rows;r++) for(var c=0;c<cols;c++){
+      if(!has(r,c)) continue;
+      if((!has(r,c-1)&&has(r,c+1)) || (!has(r-1,c)&&has(r+1,c))){ num++; numberAt[r+","+c]=num; }
+    }
+    var across=[], down=[];
+    placements.forEach(function(p){ p.number=numberAt[p.row+","+p.col]; (p.dir==='across'?across:down).push(p); });
+    across.sort(function(a,b){return a.number-b.number;});
+    down.sort(function(a,b){return a.number-b.number;});
+    return { cells:cells, rows:rows, cols:cols, numberAt:numberAt, across:across, down:down, placements:placements, has:has };
+  }
+
+  var INST=loadInstance();
+  var L=buildLayout(INST.entries);
+  el("title").textContent=INST.title||"Crossword";
+  el("subtitle").textContent=(INST.subject?INST.subject+" · ":"")+"fill the grid";
+  document.title="Gamify — "+(INST.title||"Crossword");
+
+  var totalCells=Object.keys(L.cells).length;
+  var correctCells=0;
+  el("total").textContent=L.placements.length;
+
+  var score=0, streak=0, wrong=0, wordsDone=0;
+  var BASE=25, PENALTY=10;
+  var activeKey=null, dir='across';
+
+  function has(r,c){ return L.has(r,c); }
+  function cellEl(key){ return document.querySelector('.cell[data-key="'+key+'"]'); }
+
+  function sizeGrid(){
+    var vw=Math.min((typeof window!=='undefined'&&window.innerWidth?window.innerWidth:600)*0.90, 600);
+    var px=Math.max(22, Math.min(40, Math.floor((vw-(L.cols*2))/L.cols)));
+    document.documentElement.style.setProperty('--cell', px+'px');
+  }
+  function renderGrid(){
+    sizeGrid();
+    var g=el("grid"); g.style.gridTemplateColumns="repeat("+L.cols+",var(--cell))"; g.innerHTML="";
+    for(var r=0;r<L.rows;r++) for(var c=0;c<L.cols;c++){
+      var key=r+","+c, d=document.createElement("div");
+      if(!has(r,c)){ d.className="cell void"; g.appendChild(d); continue; }
+      d.className="cell"; d.setAttribute("data-key",key);
+      var n=L.numberAt[key];
+      if(n){ var s=document.createElement("span"); s.className="gnum"; s.textContent=n; d.appendChild(s); }
+      var lt=document.createElement("span"); lt.className="letter"; d.appendChild(lt);
+      (function(key){ d.onclick=function(){ clickCell(key); }; })(key);
+      g.appendChild(d);
+    }
+  }
+  function partAcross(r,c){ return has(r,c-1)||has(r,c+1); }
+  function partDown(r,c){ return has(r-1,c)||has(r+1,c); }
+  function clickCell(key){
+    var p=key.split(","), r=+p[0], c=+p[1];
+    if(activeKey===key){ // toggle direction if possible
+      if(dir==='across'&&partDown(r,c)) dir='down';
+      else if(dir==='down'&&partAcross(r,c)) dir='across';
+    } else {
+      dir = partAcross(r,c) ? 'across' : (partDown(r,c)?'down':'across');
+    }
+    activeKey=key; paintActive();
+  }
+  function wordCells(key,d){
+    var p=key.split(","), r=+p[0], c=+p[1];
+    // walk to start
+    var dr=d==='down'?1:0, dc=d==='across'?1:0;
+    while(has(r-dr,c-dc)){ r-=dr; c-=dc; }
+    var out=[];
+    while(has(r,c)){ out.push(r+","+c); r+=dr; c+=dc; }
+    return out;
+  }
+  function paintActive(){
+    var all=document.querySelectorAll(".cell");
+    all.forEach(function(x){ x.classList.remove("active","inword"); });
+    document.querySelectorAll("#across li,#down li").forEach(function(li){ li.classList.remove("sel"); });
+    if(!activeKey) return;
+    var w=wordCells(activeKey,dir);
+    w.forEach(function(k){ var e=cellEl(k); if(e) e.classList.add("inword"); });
+    var ae=cellEl(activeKey); if(ae) ae.classList.add("active");
+    // highlight the clue
+    var startKey=w[0];
+    L.placements.forEach(function(pl){
+      if(pl.dir===dir && (pl.row+","+pl.col)===startKey){
+        var li=document.getElementById((dir==="across"?"a":"d")+"clue"+pl.number);
+        if(li) li.classList.add("sel");
+      }
+    });
+  }
+  function renderClues(){
+    function fill(list, ul, pfx){
+      ul.innerHTML="";
+      list.forEach(function(p){
+        var li=document.createElement("li"); li.id=pfx+"clue"+p.number;
+        li.innerHTML="<b>"+p.number+".</b> "+escapeHtml(p.clue)+" ("+p.answer.length+")";
+        li.onclick=function(){ activeKey=p.row+","+p.col; dir=(pfx==="a"?"across":"down"); paintActive(); };
+        ul.appendChild(li);
+      });
+    }
+    fill(L.across, el("across"), "a");
+    fill(L.down, el("down"), "d");
+  }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
+
+  function nextCell(key,d){
+    var p=key.split(","), r=+p[0], c=+p[1];
+    var nr=r+(d==='down'?1:0), nc=c+(d==='across'?1:0);
+    return has(nr,nc) ? (nr+","+nc) : null;
+  }
+  function prevCell(key,d){
+    var p=key.split(","), r=+p[0], c=+p[1];
+    var nr=r-(d==='down'?1:0), nc=c-(d==='across'?1:0);
+    return has(nr,nc) ? (nr+","+nc) : null;
+  }
+  function markWordsDone(){
+    var done=0;
+    L.placements.forEach(function(pl){
+      var all=true;
+      for(var i=0;i<pl.cells.length;i++){ var cd=L.cells[pl.cells[i].r+","+pl.cells[i].c]; if(!cd.correct){ all=false; break; } }
+      var li=document.getElementById((pl.dir==="across"?"a":"d")+"clue"+pl.number);
+      if(li){ if(all) li.classList.add("done"); else li.classList.remove("done"); }
+      if(all) done++;
+    });
+    wordsDone=done; el("found").textContent=done;
+  }
+  function typeLetter(ch){
+    if(!activeKey) { // pick first cell
+      var first=L.across[0]||L.down[0]; if(first){ activeKey=first.row+","+first.col; dir=L.across[0]?'across':'down'; paintActive(); } else return;
+    }
+    var cd=L.cells[activeKey], e=cellEl(activeKey);
+    if(cd.correct){ var nx=nextCell(activeKey,dir); if(nx){ activeKey=nx; paintActive(); typeLetter(ch); } return; }
+    if(ch===cd.sol){
+      cd.correct=true; correctCells++;
+      e.classList.remove("bad"); e.classList.add("correct");
+      e.querySelector(".letter").textContent=ch;
+      streak++; var gain=Math.round(BASE*(1+(streak-1)*0.5)); score+=gain;
+      el("score").textContent=score; el("streak").textContent=streak;
+      el("toast").textContent="";
+      markWordsDone();
+      if(correctCells>=totalCells){ setTimeout(win,350); return; }
+      var nx2=nextCell(activeKey,dir);
+      if(nx2){ activeKey=nx2; paintActive(); }
+    } else {
+      wrong++; streak=0; score=Math.max(0,score-PENALTY);
+      el("score").textContent=score; el("streak").textContent=streak;
+      el("toast").textContent="Not it — reset.  −"+PENALTY;
+      e.querySelector(".letter").textContent=ch;
+      e.classList.remove("bad"); void e.offsetWidth; e.classList.add("bad");
+      (function(cell){ setTimeout(function(){ cell.classList.remove("bad"); var lt=cell.querySelector(".letter"); if(lt&&!L.cells[cell.getAttribute("data-key")].correct) lt.textContent=""; },420); })(e);
+    }
+  }
+  function backspace(){
+    if(!activeKey) return;
+    var cd=L.cells[activeKey], e=cellEl(activeKey);
+    if(!cd.correct){ e.querySelector(".letter").textContent=""; }
+    var pv=prevCell(activeKey,dir); if(pv){ activeKey=pv; paintActive(); }
+  }
+  function renderKeypad(){
+    var kp=el("keypad"); kp.innerHTML="";
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").forEach(function(ch){
+      var b=document.createElement("button"); b.textContent=ch; b.onclick=function(){ typeLetter(ch); }; kp.appendChild(b);
+    });
+    var del=document.createElement("button"); del.className="del"; del.textContent="⌫ Del"; del.onclick=backspace; kp.appendChild(del);
+  }
+  document.addEventListener("keydown", function(ev){
+    var k=ev.key;
+    if(k && k.length===1 && /[a-zA-Z]/.test(k)){ typeLetter(k.toUpperCase()); ev.preventDefault(); }
+    else if(k==="Backspace"){ backspace(); ev.preventDefault(); }
+  });
+
+  function win(){
+    el("toast").textContent="";
+    var stars = wrong===0?3:(wrong<=3?2:1);
+    el("stars").textContent=["★☆☆","★★☆","★★★"][stars-1];
+    el("winTitle").textContent=stars===3?"Clean solve!":"Solved!";
+    el("winSub").textContent="Score "+score+" · "+L.placements.length+" words · "+wrong+" wrong letter"+(wrong===1?"":"s");
+    el("win").classList.add("show");
+    confetti();
+  }
+  function confetti(){
+    var emo=["🎉","⭐","✨","🎊","🟡"];
+    for(var i=0;i<24;i++){ (function(i){ setTimeout(function(){
+      var s=document.createElement("div"); s.className="confetti"; s.textContent=emo[i%emo.length];
+      s.style.left=(Math.random()*100)+"vw"; s.style.animationDuration=(1.6+Math.random()*1.4)+"s";
+      document.body.appendChild(s); setTimeout(function(){ s.remove(); },3200);
+    }, i*40); })(i); }
+  }
+  function reset(){
+    Object.keys(L.cells).forEach(function(k){ L.cells[k].correct=false; });
+    correctCells=0; score=0; streak=0; wrong=0; wordsDone=0; activeKey=null; dir='across';
+    el("score").textContent="0"; el("streak").textContent="0"; el("found").textContent="0"; el("toast").textContent="";
+    el("win").classList.remove("show");
+    renderGrid(); renderClues(); markWordsDone();
+    var f=L.across[0]||L.down[0]; if(f){ activeKey=f.row+","+f.col; dir=L.across[0]?'across':'down'; paintActive(); }
+  }
+  el("againBtn").onclick=reset;
+
+  renderGrid(); renderClues(); markWordsDone();
+  var f0=L.across[0]||L.down[0]; if(f0){ activeKey=f0.row+","+f0.col; dir=L.across[0]?'across':'down'; paintActive(); }
+})();
+</script>
+</body>
+</html>

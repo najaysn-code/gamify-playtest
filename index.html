@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gamify — Playtest</title>
+<!--
+  GAMIFY · PLAYTEST SITE (static, no backend, no API key).
+  A shareable demo: play the sample games (baked into app/examples/games.json),
+  then leave feedback. Every "Play" hands the game to its renderer via
+  sessionStorage.gamify_instance (same one-shot handoff the live app uses).
+  Deploy the WHOLE playtest-site/ folder to any static host (Netlify/Vercel) at the domain root.
+-->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{--bg1:#0f1123;--bg2:#23264d;--ink:#eef0ff;--muted:#9aa0d0;--accent:#ffd166;--accent2:#ff9f5a}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:var(--ink);
+    min-height:100vh;background:linear-gradient(160deg,#0f1123 0%,#1a1d3a 60%,#23264d 100%);padding:30px 16px 60px}
+  .wrap{width:min(96vw,860px);margin:0 auto}
+  header{text-align:center;margin-bottom:8px}
+  h1{font-size:2.2rem}h1 .spark{color:var(--accent)}
+  .tag{color:var(--muted);margin:8px auto 0;max-width:560px;font-size:1.02rem}
+  .how{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.10);border-radius:16px;
+    padding:16px 18px;margin:22px 0;font-size:.95rem;color:#d7dbff}
+  .how b{color:var(--accent)}
+  .how ol{margin:8px 0 0 20px}.how li{margin:4px 0}
+  .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:18px 0 14px}
+  .bar .lbl{font-size:.75rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-right:4px}
+  .chip{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:#cfd3ff;border-radius:999px;
+    padding:6px 12px;font-size:.82rem;cursor:pointer}
+  .chip.on{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a;border-color:transparent;font-weight:700}
+  .surprise{margin-left:auto;border:0;border-radius:10px;cursor:pointer;padding:8px 14px;font-weight:800;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a;font-size:.9rem}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+  .card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);border-radius:16px;padding:16px;
+    display:flex;flex-direction:column;gap:10px}
+  .card .title{font-weight:700;font-size:1.05rem;line-height:1.25}
+  .card .meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .badge{display:inline-block;font-size:.66rem;text-transform:uppercase;letter-spacing:.5px;font-weight:700;
+    padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.12);color:#cfd3ff}
+  .subj{font-size:.8rem;color:var(--muted)}
+  .card button.play{margin-top:auto;border:0;border-radius:10px;cursor:pointer;padding:10px;font-weight:800;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a;font-size:.95rem}
+  .badge.conveyor_belt{background:rgba(255,183,3,.18);color:#ffcf5a}
+  .badge.card_match{background:rgba(64,220,180,.16);color:#6fe3c6}
+  .badge.approach_platformer{background:rgba(127,212,255,.18);color:#7fd4ff}
+  .badge.contradiction_hunt{background:rgba(255,143,176,.18);color:#ff8fb0}
+  .badge.association_journey{background:rgba(111,227,198,.16);color:#6fe3c6}
+  .badge.card_table{background:rgba(255,209,102,.18);color:#ffd166}
+  .badge.cloze_blank{background:rgba(201,167,255,.18);color:#c9a7ff}
+  .badge.sequence_next{background:rgba(95,208,255,.18);color:#5fd0ff}
+  .badge.odd_one_out{background:rgba(255,159,104,.18);color:#ff9f68}
+  .badge.quiz_race{background:rgba(143,227,107,.18);color:#8fe36b}
+  .badge.analogy_bridge{background:rgba(179,160,255,.18);color:#b3a0ff}
+  .badge.timeline_order{background:rgba(255,138,101,.18);color:#ff8a65}
+  .badge.memory_grid{background:rgba(120,200,255,.18);color:#78c8ff}
+  .badge.crossword_fill{background:rgba(230,210,150,.18);color:#e6d296}
+  .survey{margin-top:40px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.10);border-radius:18px;padding:22px}
+  .survey h2{font-size:1.35rem;margin-bottom:4px}
+  .survey p.s{color:var(--muted);font-size:.92rem;margin-bottom:14px}
+  .q{margin-bottom:14px}
+  .q label{display:block;font-size:.9rem;margin-bottom:6px;color:#d7dbff}
+  .q textarea{width:100%;min-height:64px;border-radius:10px;border:1px solid rgba(255,255,255,.15);
+    background:rgba(0,0,0,.25);color:var(--ink);padding:10px;font-size:14px;resize:vertical;font-family:inherit}
+  .q textarea:focus{outline:2px solid var(--accent)}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+  .actions button{border:0;border-radius:10px;cursor:pointer;padding:11px 16px;font-weight:800;font-size:.95rem}
+  .actions .send{background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a}
+  .actions .copy{background:transparent;border:1px solid rgba(255,255,255,.25);color:#cfd3ff}
+  .note{color:var(--muted);font-size:.82rem;margin-top:10px}
+  .toast{margin-top:10px;color:#8fe3a8;font-size:.9rem;min-height:18px}
+  footer{text-align:center;color:#666a99;font-size:.82rem;margin-top:34px}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Gamify <span class="spark">★</span></h1>
+    <p class="tag">Coursework, turned into quick games you actually want to play. This is a playtest — try a few, then tell me what you think.</p>
+  </header>
+
+  <div class="how">
+    <b>How to help me test (2–5 min):</b>
+    <ol>
+      <li>Play a handful of games below — mix up the types (each colored tag is a different game feel).</li>
+      <li>There are <b>no wrong-answer penalties that end the game</b> — a miss just resets your streak and you keep going. Notice if that feels good.</li>
+      <li>Scroll to the bottom and send me your feedback. Blunt is best.</li>
+    </ol>
+  </div>
+
+  <div class="bar" id="filterBar"><span class="lbl">Filter</span></div>
+  <div class="grid" id="grid"></div>
+
+  <section class="survey">
+    <h2>Tell me what you think 💬</h2>
+    <p class="s">Answer whatever you have time for — even one line helps. Sends to me by email (or copy &amp; paste anywhere).</p>
+    <div class="q"><label>1. Which games did you play?</label><textarea id="q1" placeholder="e.g. the crossword, the timeline, a couple of the quiz ones…"></textarea></div>
+    <div class="q"><label>2. Which felt the most like a real game / most fun? Why?</label><textarea id="q2"></textarea></div>
+    <div class="q"><label>3. Was anything confusing to understand or play?</label><textarea id="q3"></textarea></div>
+    <div class="q"><label>4. Did the “no punishment for wrong answers” feel good — or did anything feel frustrating?</label><textarea id="q4"></textarea></div>
+    <div class="q"><label>5. Anything else? Bugs, ideas, what you'd add, would you use this to study?</label><textarea id="q5"></textarea></div>
+    <div class="actions">
+      <button class="send" id="sendBtn">✉️ Email my feedback</button>
+      <button class="copy" id="copyBtn">📋 Copy answers</button>
+    </div>
+    <div class="toast" id="toast"></div>
+    <p class="note">The email button opens your mail app with everything filled in — just hit send. Nothing is tracked here; there's no sign-in and no backend.</p>
+  </section>
+
+  <footer>Gamify playtest · no accounts, no ads, no fail states · built by Jay</footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var FEEDBACK_EMAIL = "najaysn@gmail.com";
+  var RENDERERS = {
+    conveyor_belt:"app/conveyor-belt.html", card_match:"app/card-match.html",
+    timeline_order:"app/timeline-order.html", memory_grid:"app/memory-grid.html", crossword_fill:"app/crossword-fill.html",
+    approach_platformer:"app/checkpoint-games.html", contradiction_hunt:"app/checkpoint-games.html",
+    association_journey:"app/checkpoint-games.html", card_table:"app/checkpoint-games.html",
+    cloze_blank:"app/checkpoint-games.html", sequence_next:"app/checkpoint-games.html",
+    odd_one_out:"app/checkpoint-games.html", quiz_race:"app/checkpoint-games.html", analogy_bridge:"app/checkpoint-games.html"
+  };
+  var MECH_NAME = { conveyor_belt:"Conveyor Belt", card_match:"Card Match", timeline_order:"Timeline Order",
+    memory_grid:"Memory Grid", crossword_fill:"Crossword", approach_platformer:"Platformer",
+    contradiction_hunt:"Contradiction Hunt", association_journey:"Association Journey", card_table:"Card Table",
+    cloze_blank:"Fill the Blank", sequence_next:"What Comes Next", odd_one_out:"Odd One Out",
+    quiz_race:"Quiz Race", analogy_bridge:"Analogy Bridge" };
+
+  var $=function(id){return document.getElementById(id);};
+  var GAMES=[], FILTER="all";
+
+  function play(g){
+    try{ sessionStorage.setItem("gamify_instance", JSON.stringify(g.game)); }catch(e){}
+    var dest = RENDERERS[g.mechanic] || RENDERERS.approach_platformer;
+    location.href = dest;
+  }
+  function render(){
+    var grid=$("grid"); grid.innerHTML="";
+    var list = FILTER==="all" ? GAMES : GAMES.filter(function(g){return g.mechanic===FILTER;});
+    list.forEach(function(g){
+      var card=document.createElement("div"); card.className="card";
+      var t=document.createElement("div"); t.className="title"; t.textContent=g.label||g.game.title||MECH_NAME[g.mechanic]||"Game";
+      var meta=document.createElement("div"); meta.className="meta";
+      var b=document.createElement("span"); b.className="badge "+g.mechanic; b.textContent=MECH_NAME[g.mechanic]||g.mechanic;
+      var s=document.createElement("span"); s.className="subj"; s.textContent=g.subject||g.game.subject||"";
+      meta.appendChild(b); if(s.textContent) meta.appendChild(s);
+      var btn=document.createElement("button"); btn.className="play"; btn.textContent="Play ▶";
+      btn.onclick=function(){ play(g); };
+      card.appendChild(t); card.appendChild(meta); card.appendChild(btn);
+      grid.appendChild(card);
+    });
+  }
+  function buildFilters(){
+    var bar=$("filterBar");
+    var mechs=["all"].concat(GAMES.map(function(g){return g.mechanic;}).filter(function(v,i,a){return a.indexOf(v)===i;}));
+    mechs.forEach(function(m){
+      var c=document.createElement("button"); c.className="chip"+(m===FILTER?" on":"");
+      c.textContent = m==="all" ? "All games" : (MECH_NAME[m]||m);
+      c.onclick=function(){ FILTER=m; buildFilters(); render(); };
+      bar.appendChild(c);
+    });
+  }
+  function initFilterBarOnce(){ /* rebuild wipes chips but keeps the label */ }
+  // rebuild helper: clear chips (keep the "Filter" label span)
+  var _build=buildFilters;
+  buildFilters=function(){ var bar=$("filterBar"); Array.prototype.slice.call(bar.querySelectorAll(".chip")).forEach(function(c){c.remove();}); _build(); };
+
+  // ---- feedback ----
+  function answers(){
+    var qs=[
+      ["Games played", $("q1").value],
+      ["Most fun / most game-like", $("q2").value],
+      ["Confusing to understand or play", $("q3").value],
+      ["No-punishment feel / frustrations", $("q4").value],
+      ["Anything else", $("q5").value]
+    ];
+    return qs.map(function(p,i){ return (i+1)+". "+p[0]+":\n"+(p[1].trim()||"(no answer)"); }).join("\n\n");
+  }
+  $("sendBtn").onclick=function(){
+    var body="Gamify playtest feedback\n\n"+answers()+"\n\n— sent from the playtest site";
+    var url="mailto:"+FEEDBACK_EMAIL+"?subject="+encodeURIComponent("Gamify playtest feedback")+"&body="+encodeURIComponent(body);
+    window.location.href=url;
+    $("toast").textContent="Opening your email app… if nothing happens, use “Copy answers” and paste it to me.";
+  };
+  $("copyBtn").onclick=function(){
+    var text="Gamify playtest feedback\n\n"+answers();
+    function done(){ $("toast").textContent="Copied! Paste it wherever you can reach me."; }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(done, fallback); }
+    else fallback();
+    function fallback(){
+      var ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta); ta.select();
+      try{ document.execCommand("copy"); done(); }catch(e){ $("toast").textContent="Couldn't auto-copy — select the answers manually."; }
+      ta.remove();
+    }
+  };
+
+  // ---- boot ----
+  fetch("app/examples/games.json").then(function(r){ return r.json(); }).then(function(list){
+    GAMES = (list||[]).filter(function(g){ return g && g.mechanic && g.game && RENDERERS[g.mechanic]; });
+    buildFilters(); render();
+    var sBtn=document.createElement("button"); sBtn.className="surprise"; sBtn.textContent="🎲 Surprise me";
+    sBtn.onclick=function(){ if(GAMES.length) play(GAMES[Math.floor(Math.random()*GAMES.length)]); };
+    $("filterBar").appendChild(sBtn);
+  }).catch(function(e){
+    $("grid").innerHTML='<div style="color:#ffb3b3">Could not load the games. Make sure app/examples/games.json is deployed alongside index.html.</div>';
+  });
+})();
+</script>
+</body>
+</html>

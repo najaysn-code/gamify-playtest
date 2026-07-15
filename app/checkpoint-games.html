@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gamify — Checkpoint Game</title>
+<!--
+  GAMIFY · CHECKPOINT GAMES — one instance-driven renderer, four themed feels.
+  Loads sessionStorage.gamify_instance:
+    { mechanic:"approach_platformer"|"contradiction_hunt"|"association_journey"|"card_table"|"cloze_blank",
+      title, subject, checkpoints:[ { prompt, correct, distractors:[{text,misconception_tag}x2] } ] }  (3-6)
+    (cloze_blank: each prompt contains one blank written as "____"; correct fills the gap.)
+  Shared scaffold: HUD → prompt → 3 choices (1 correct + 2 distractors) → correct pops & advances,
+  wrong shakes & resets streak (small penalty), NO fail state → win screen (stars + confetti).
+  Falls back to a subject-neutral demo when opened with no instance.
+-->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg1:#0f1123; --bg2:#23264d; --ink:#eef0ff; --muted:#9aa0d0;
+    --accent:#ffd166; --accent2:#ff9f5a; --good:#22c197; --bad:#ff6b6b;
+    --choice:#2a2f52; --choice-edge:rgba(255,255,255,.14);
+  }
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:var(--ink);
+    min-height:100vh;background:radial-gradient(120% 120% at 50% 0%,var(--bg2),var(--bg1) 70%);
+    display:flex;flex-direction:column;align-items:center;padding:16px}
+  a.back{position:fixed;top:10px;left:12px;z-index:9999;color:var(--ink);text-decoration:none;
+    font-weight:600;font-size:14px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:6px 12px}
+  h1{font-size:1.5rem;margin-top:6px;text-align:center}
+  .sub{display:block;font-size:.85rem;color:var(--muted);font-weight:500;margin-top:4px}
+  .hud{display:flex;gap:10px;margin:12px 0}
+  .pill{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:6px 14px;font-weight:700;font-size:.9rem}
+  .pips{display:flex;gap:6px;margin:4px 0 10px}
+  .pip{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.18)}
+  .pip.done{background:var(--good)} .pip.now{background:var(--accent);box-shadow:0 0 0 3px rgba(255,209,102,.25)}
+  .stage{width:min(96vw,640px);border-radius:18px;padding:18px;border:1px solid rgba(255,255,255,.10);
+    background:rgba(255,255,255,.05)}
+  .instr{font-size:.8rem;text-transform:uppercase;letter-spacing:1px;color:var(--accent);font-weight:700;margin-bottom:8px}
+  .prompt{font-size:1.15rem;line-height:1.4;margin-bottom:16px}
+  .choices{display:flex;flex-direction:column;gap:12px}
+  .choice{position:relative;text-align:left;cursor:pointer;color:var(--ink);font-size:1rem;
+    background:var(--choice);border:1px solid var(--choice-edge);border-radius:14px;padding:14px 16px;transition:transform .1s,border-color .2s,background .2s}
+  .choice:hover{border-color:var(--accent)}
+  .choice.correct{background:linear-gradient(180deg,var(--good),#149174);border-color:transparent;animation:pop .32s ease}
+  .choice.wrong{background:linear-gradient(180deg,var(--bad),#b3323a);border-color:transparent;animation:shake .4s ease}
+  .choice.locked{pointer-events:none;opacity:.85}
+  @keyframes pop{0%{transform:scale(1)}45%{transform:scale(1.05)}100%{transform:scale(1)}}
+  @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+  .toast{min-height:22px;text-align:center;margin-top:12px;font-weight:600;font-size:.95rem;color:var(--muted)}
+  .win{display:none;text-align:center;margin-top:22px}
+  .win.show{display:block}
+  .stars{font-size:2.2rem;letter-spacing:6px}
+  .win h2{font-size:1.6rem;margin:6px 0}
+  .btn{margin-top:14px;border:0;border-radius:12px;cursor:pointer;padding:12px 18px;font-weight:800;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a;font-size:1rem}
+  .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,.25);color:#cfd3ff;margin-left:10px}
+  .confetti{position:fixed;top:-20px;font-size:20px;animation:fall linear forwards;z-index:9998;pointer-events:none}
+  @keyframes fall{to{transform:translateY(105vh) rotate(360deg);opacity:.9}}
+
+  /* ---- Per-mechanic themes (feel) ---- */
+  body.approach_platformer{--accent:#7fd4ff;--accent2:#4aa3ff}
+  body.approach_platformer .choice{border-bottom:4px solid rgba(0,0,0,.35)} /* platform ledge */
+  body.approach_platformer .choice::before{content:"⏵ ";color:var(--accent)}
+  body.contradiction_hunt{--bg2:#3a2340;--accent:#ff8fb0;--accent2:#ff5d8f}
+  body.contradiction_hunt .choice{font-style:italic} /* statements */
+  body.contradiction_hunt .choice::before{content:"“"} body.contradiction_hunt .choice::after{content:"”"}
+  body.association_journey{--bg1:#0b1f1c;--bg2:#0e3b34;--accent:#6fe3c6;--accent2:#40dcb4}
+  body.association_journey .choice{border-radius:999px;text-align:center} /* orbs on the path */
+  body.card_table{--bg1:#0d2f2a;--bg2:#0f4a41;--accent:#ffd166;--accent2:#ff9f5a}
+  body.card_table .choice{background:linear-gradient(180deg,#14514a,#0d3b35);text-transform:uppercase;letter-spacing:.5px;font-weight:700;text-align:center} /* piles */
+  body.cloze_blank{--bg1:#141024;--bg2:#2a1f4d;--accent:#c9a7ff;--accent2:#a06bff}
+  body.cloze_blank .prompt{line-height:1.75} /* room for the inline gap */
+  .cloze-gap{display:inline-block;min-width:66px;text-align:center;vertical-align:baseline;
+    border-bottom:3px solid var(--accent);color:var(--accent);font-weight:800;padding:0 8px;margin:0 3px;border-radius:4px 4px 0 0}
+  .cloze-gap.filled{background:rgba(201,167,255,.20);border-bottom-color:transparent;animation:pop .32s ease}
+  body.sequence_next{--bg1:#0b1626;--bg2:#123047;--accent:#5fd0ff;--accent2:#2aa8ff}
+  body.sequence_next .choice{border-left:4px solid var(--accent)} /* stepping stones */
+  body.sequence_next .choice::before{content:"→ ";color:var(--accent);font-weight:800}
+  body.odd_one_out{--bg1:#241016;--bg2:#4a1f2b;--accent:#ff9f68;--accent2:#ff6b4a}
+  body.odd_one_out .choice{text-align:center} /* items lined up for the cull */
+  body.quiz_race{--bg1:#101a10;--bg2:#1f3a1f;--accent:#8fe36b;--accent2:#40dc6b}
+  body.quiz_race .choice{border-bottom:4px solid rgba(0,0,0,.35)} /* finish-line lanes */
+  body.quiz_race .choice::before{content:"🏁 "}
+  body.analogy_bridge{--bg1:#0d1030;--bg2:#241a4d;--accent:#b3a0ff;--accent2:#7d5cff}
+  body.analogy_bridge .choice{border-radius:999px;text-align:center} /* planks across the span */
+</style>
+</head>
+<body>
+  <a href="../" class="back">‹ Menu</a>
+  <h1><span id="title">Checkpoint Game</span><span class="sub" id="subtitle"></span></h1>
+  <div class="hud">
+    <div class="pill">⭐ <span id="score">0</span></div>
+    <div class="pill">🔥 <span id="streak">0</span></div>
+  </div>
+  <div class="pips" id="pips"></div>
+  <div class="stage">
+    <div class="instr" id="instr"></div>
+    <div class="prompt" id="prompt"></div>
+    <div class="choices" id="choices"></div>
+    <div class="toast" id="toast"></div>
+    <div class="win" id="win">
+      <div class="stars" id="stars">★★★</div>
+      <h2 id="winTitle">Cleared!</h2>
+      <div id="winSub" style="color:var(--muted)"></div>
+      <div>
+        <button class="btn" id="againBtn">Play again</button>
+        <a href="../" class="btn ghost">Back to menu</a>
+      </div>
+    </div>
+  </div>
+<script>
+(function(){
+  "use strict";
+  var MECHS = ["approach_platformer","contradiction_hunt","association_journey","card_table","cloze_blank","sequence_next","odd_one_out","quiz_race","analogy_bridge"];
+  var THEME = {
+    approach_platformer: { instr:"Jump to the correct platform.", verbRight:"Landed it!", verbWrong:"Missed — reset.", title:"The Approach", sub:"leap to the right answer" },
+    contradiction_hunt:  { instr:"One statement is false. Catch it.", verbRight:"Caught the contradiction!", verbWrong:"That one holds up — try again.", title:"Contradiction Hunt", sub:"spot the false claim" },
+    association_journey:  { instr:"Follow the thread — pick what connects.", verbRight:"The path opens.", verbWrong:"Dead end — streak reset.", title:"The Association Journey", sub:"link the concepts" },
+    card_table:          { instr:"Deal the card to the right pile.", verbRight:"Right pile!", verbWrong:"Wrong pile — reset.", title:"The Card Table", sub:"sort each card" },
+    cloze_blank:         { instr:"Fill the blank — pick the word that fits.", verbRight:"Word locked in!", verbWrong:"Doesn't fit — reset.", title:"Fill the Blank", sub:"complete the sentence" },
+    sequence_next:       { instr:"What comes next? Pick the next step.", verbRight:"On pattern!", verbWrong:"Off pattern — reset.", title:"What Comes Next", sub:"continue the sequence" },
+    odd_one_out:         { instr:"One doesn't belong. Cast it out.", verbRight:"Odd one caught!", verbWrong:"That one belongs — try again.", title:"Odd One Out", sub:"spot what doesn't fit" },
+    quiz_race:           { instr:"Answer fast — take the lead.", verbRight:"Ahead by a length!", verbWrong:"Stumble — reset.", title:"Quiz Race", sub:"race to the right answer" },
+    analogy_bridge:      { instr:"Complete the analogy to cross.", verbRight:"Bridge built!", verbWrong:"It won't hold — reset.", title:"Analogy Bridge", sub:"finish the parallel" }
+  };
+
+  // Subject-neutral fallback (mechanic can be swapped by ?m= for demoing)
+  var FALLBACK = {
+    mechanic: "approach_platformer", title: "General Knowledge Run", subject: "Mixed",
+    checkpoints: [
+      { prompt:"Which planet is closest to the Sun?", correct:"Mercury",
+        distractors:[{text:"Venus",misconception_tag:"confused_second_planet"},{text:"Mars",misconception_tag:"confused_red_planet"}] },
+      { prompt:"What is 15% of 200?", correct:"30",
+        distractors:[{text:"15",misconception_tag:"used_percent_as_value"},{text:"3",misconception_tag:"decimal_place_error"}] },
+      { prompt:"The capital of Japan is…", correct:"Tokyo",
+        distractors:[{text:"Kyoto",misconception_tag:"former_capital"},{text:"Osaka",misconception_tag:"other_major_city"}] },
+      { prompt:"Which is a mammal?", correct:"Dolphin",
+        distractors:[{text:"Shark",misconception_tag:"fish_shaped_is_fish"},{text:"Penguin",misconception_tag:"confused_bird"}] }
+    ]
+  };
+
+  function qs(k){ try{ return new URLSearchParams(location.search).get(k); }catch(e){ return null; } }
+  function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i];a[i]=a[j];a[j]=t; } return a; }
+  function el(id){ return document.getElementById(id); }
+  function isStr(v){ return typeof v==="string" && v.trim().length>0; }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g,function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]; }); }
+  var CLOZE_RE = /_{2,}/; // one or more blanks written as "__"/"____"
+
+  // Render the checkpoint prompt. For cloze_blank, the "____" becomes a visible inline gap
+  // (only the gap span is HTML; all material text is escaped). Other mechanics stay textContent.
+  function setPrompt(cp){
+    var p = el("prompt");
+    if (MECH === "cloze_blank" && CLOZE_RE.test(cp.prompt)){
+      var parts = cp.prompt.split(CLOZE_RE);
+      var html = escapeHtml(parts[0]);
+      for (var i=1;i<parts.length;i++){ html += '<span class="cloze-gap">    </span>' + escapeHtml(parts[i]); }
+      p.innerHTML = html;
+    } else {
+      p.textContent = cp.prompt;
+    }
+  }
+  // Drop the correct term into the sentence gap (on a correct pick, or when revealing after a miss).
+  function fillCloze(){
+    if (MECH !== "cloze_blank") return;
+    var term = INST.checkpoints[idx].correct, gaps = document.querySelectorAll("#prompt .cloze-gap");
+    for (var i=0;i<gaps.length;i++){ gaps[i].textContent = term; gaps[i].classList.add("filled"); }
+  }
+
+  function loadInstance(){
+    var inst = null, raw = null;
+    try {
+      raw = sessionStorage.getItem("gamify_instance");
+      if (raw){
+        var p = JSON.parse(raw);
+        if (p && MECHS.indexOf(p.mechanic)>=0 && Array.isArray(p.checkpoints)){
+          var cps = p.checkpoints.filter(function(c){
+            return c && isStr(c.prompt) && isStr(c.correct) && Array.isArray(c.distractors) &&
+              c.distractors.length===2 && c.distractors.every(function(d){ return d && isStr(d.text); });
+          });
+          if (cps.length>=3){ p.checkpoints = cps; inst = p; }
+        }
+      }
+    } catch(e){ /* fall through to fallback */ }
+    try{ if(raw) sessionStorage.removeItem("gamify_instance"); }catch(e){} // one-shot handoff
+    if (!inst){
+      inst = JSON.parse(JSON.stringify(FALLBACK));
+      var m = qs("m"); if (m && MECHS.indexOf(m)>=0) inst.mechanic = m; // demo override
+    }
+    return inst;
+  }
+
+  var INST = loadInstance();
+  var MECH = MECHS.indexOf(INST.mechanic)>=0 ? INST.mechanic : "approach_platformer";
+  var T = THEME[MECH];
+  document.body.classList.add(MECH);
+  el("title").textContent = INST.title || T.title;
+  el("subtitle").textContent = (INST.subject ? INST.subject + " · " : "") + T.sub;
+  document.title = "Gamify — " + (INST.title || T.title);
+  el("instr").textContent = T.instr;
+
+  var idx=0, score=0, streak=0, wrong=0, answered=false;
+  var BASE=100, PENALTY=20;
+
+  function renderPips(){
+    var box=el("pips"); box.innerHTML="";
+    INST.checkpoints.forEach(function(_,i){
+      var d=document.createElement("div");
+      d.className="pip"+(i<idx?" done":(i===idx?" now":""));
+      box.appendChild(d);
+    });
+  }
+  function renderCheckpoint(){
+    answered=false;
+    var cp=INST.checkpoints[idx];
+    setPrompt(cp);
+    el("toast").textContent="";
+    renderPips();
+    var opts=shuffle([{t:cp.correct,ok:true}].concat(cp.distractors.map(function(d){return {t:d.text,ok:false};})));
+    var box=el("choices"); box.innerHTML="";
+    opts.forEach(function(o){
+      var b=document.createElement("button");
+      b.className="choice"; b.textContent=o.t;
+      b.onclick=function(){ pick(b,o.ok); };
+      box.appendChild(b);
+    });
+  }
+  function pick(btn,ok){
+    if(answered) return; answered=true;
+    var all=document.querySelectorAll(".choice");
+    all.forEach(function(c){ c.classList.add("locked"); });
+    if(ok){
+      btn.classList.add("correct");
+      fillCloze();
+      streak++;
+      var gain=Math.round(BASE*(1+(streak-1)*0.5));
+      score+=gain;
+      el("toast").textContent=T.verbRight+"  +"+gain+(streak>1?"  (streak ×"+streak+")":"");
+      el("score").textContent=score; el("streak").textContent=streak;
+      setTimeout(next,700);
+    } else {
+      btn.classList.add("wrong");
+      streak=0; wrong++;
+      score=Math.max(0,score-PENALTY);
+      el("toast").textContent=T.verbWrong+"  −"+PENALTY;
+      el("score").textContent=score; el("streak").textContent=streak;
+      // reveal correct, then let them continue (no fail state)
+      all.forEach(function(c){ if(c.textContent===INST.checkpoints[idx].correct) c.classList.add("correct"); });
+      fillCloze();
+      setTimeout(next,1100);
+    }
+  }
+  function next(){
+    idx++;
+    if(idx>=INST.checkpoints.length){ win(); return; }
+    renderCheckpoint();
+  }
+  function win(){
+    el("choices").innerHTML=""; el("prompt").textContent=""; el("instr").textContent=""; el("toast").textContent="";
+    renderPips();
+    var stars = wrong===0 ? 3 : (wrong<=2 ? 2 : 1);
+    el("stars").textContent = ["★☆☆","★★☆","★★★"][stars-1];
+    el("winTitle").textContent = stars===3 ? "Flawless run!" : "Cleared!";
+    el("winSub").textContent = "Score "+score+" · "+INST.checkpoints.length+" checkpoints · "+wrong+" miss"+(wrong===1?"":"es");
+    el("win").classList.add("show");
+    confetti();
+  }
+  function confetti(){
+    var emo=["🎉","⭐","✨","🎊","🟡"];
+    for(var i=0;i<24;i++){ (function(i){ setTimeout(function(){
+      var s=document.createElement("div"); s.className="confetti"; s.textContent=emo[i%emo.length];
+      s.style.left=(Math.random()*100)+"vw"; s.style.animationDuration=(1.6+Math.random()*1.4)+"s";
+      document.body.appendChild(s); setTimeout(function(){ s.remove(); },3200);
+    }, i*40); })(i); }
+  }
+  function reset(){
+    idx=0;score=0;streak=0;wrong=0;
+    el("score").textContent="0"; el("streak").textContent="0";
+    el("win").classList.remove("show"); el("instr").textContent=T.instr;
+    renderCheckpoint();
+  }
+  el("againBtn").onclick=reset;
+
+  renderCheckpoint();
+})();
+</script>
+</body>
+</html>

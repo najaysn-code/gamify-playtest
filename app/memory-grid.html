@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gamify — Memory Grid</title>
+<!--
+  GAMIFY · MEMORY GRID (memory_grid) — bespoke, instance-driven renderer.
+  Loads sessionStorage.gamify_instance:
+    { mechanic:"memory_grid", title, subject, pairs:[ { a, b } ] }  (4-8 pairs -> 8-16 tiles)
+  Interaction: Concentration. Flip two tiles; a matched pair (a with its b) stays up
+  and scores with a streak multiplier; a mismatch flips back, resets the streak, small
+  penalty. NO fail state. Win when all pairs are found: stars from mismatches + confetti.
+  Subject-neutral fallback if opened with no instance.
+-->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg1:#0f1123; --bg2:#123047; --ink:#eef0ff; --muted:#8fb8d6;
+    --accent:#78c8ff; --accent2:#3aa0ff; --good:#22c197; --bad:#ff6b6b;
+    --back:#20304a; --face:#2b3f5e; --edge:rgba(255,255,255,.14);
+  }
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:var(--ink);
+    min-height:100vh;background:radial-gradient(120% 120% at 50% 0%,var(--bg2),var(--bg1) 70%);
+    display:flex;flex-direction:column;align-items:center;padding:16px}
+  a.back{position:fixed;top:10px;left:12px;z-index:9999;color:var(--ink);text-decoration:none;
+    font-weight:600;font-size:14px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:6px 12px}
+  h1{font-size:1.5rem;margin-top:6px;text-align:center}
+  .sub{display:block;font-size:.85rem;color:var(--muted);font-weight:500;margin-top:4px}
+  .hud{display:flex;gap:10px;margin:12px 0}
+  .pill{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:6px 14px;font-weight:700;font-size:.9rem}
+  .stage{width:min(96vw,660px);border-radius:18px;padding:18px;border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.05)}
+  .instr{font-size:.8rem;text-transform:uppercase;letter-spacing:1px;color:var(--accent);font-weight:700;margin-bottom:12px;text-align:center}
+  .grid{display:grid;gap:10px}
+  .tile{position:relative;aspect-ratio:1/1;border-radius:14px;border:1px solid var(--edge);cursor:pointer;
+    background:var(--back);display:flex;align-items:center;justify-content:center;text-align:center;
+    padding:8px;font-size:.9rem;line-height:1.2;transition:transform .12s,background .2s,border-color .2s;user-select:none}
+  .tile .content{opacity:0;transition:opacity .12s}
+  .tile.up{background:var(--face);border-color:var(--accent)}
+  .tile.up .content{opacity:1}
+  .tile.back::after{content:"?";font-size:1.6rem;font-weight:800;color:var(--muted);position:absolute;opacity:.5}
+  .tile.up.back::after{content:""}
+  .tile.matched{background:linear-gradient(180deg,var(--good),#149174);border-color:transparent;cursor:default;animation:pop .32s ease}
+  .tile.matched .content{opacity:1}
+  .tile.miss{background:linear-gradient(180deg,var(--bad),#b3323a);border-color:transparent;animation:shake .4s ease}
+  .tile.miss .content{opacity:1}
+  @keyframes pop{0%{transform:scale(1)}45%{transform:scale(1.05)}100%{transform:scale(1)}}
+  @keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+  .toast{min-height:22px;text-align:center;margin-top:12px;font-weight:600;font-size:.95rem;color:var(--muted)}
+  .win{display:none;text-align:center;margin-top:18px}
+  .win.show{display:block}
+  .stars{font-size:2.2rem;letter-spacing:6px}
+  .win h2{font-size:1.6rem;margin:6px 0}
+  .btn{margin-top:14px;border:0;border-radius:12px;cursor:pointer;padding:12px 18px;font-weight:800;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));color:#1a1d3a;font-size:1rem}
+  .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,.25);color:#cfd3ff;margin-left:10px}
+  .confetti{position:fixed;top:-20px;font-size:20px;animation:fall linear forwards;z-index:9998;pointer-events:none}
+  @keyframes fall{to{transform:translateY(105vh) rotate(360deg);opacity:.9}}
+</style>
+</head>
+<body>
+  <a href="../" class="back">‹ Menu</a>
+  <h1><span id="title">Memory Grid</span><span class="sub" id="subtitle"></span></h1>
+  <div class="hud">
+    <div class="pill">⭐ <span id="score">0</span></div>
+    <div class="pill">🔥 <span id="streak">0</span></div>
+    <div class="pill">🃏 <span id="found">0</span>/<span id="total">0</span></div>
+  </div>
+  <div class="stage">
+    <div class="instr" id="instr">Flip two tiles. Find every matching pair.</div>
+    <div class="grid" id="grid"></div>
+    <div class="toast" id="toast"></div>
+    <div class="win" id="win">
+      <div class="stars" id="stars">★★★</div>
+      <h2 id="winTitle">All matched!</h2>
+      <div id="winSub" style="color:var(--muted)"></div>
+      <div>
+        <button class="btn" id="againBtn">Play again</button>
+        <a href="../" class="btn ghost">Back to menu</a>
+      </div>
+    </div>
+  </div>
+<script>
+(function(){
+  "use strict";
+  function el(id){ return document.getElementById(id); }
+  function isStr(v){ return typeof v==="string" && v.trim().length>0; }
+  function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i];a[i]=a[j];a[j]=t; } return a; }
+
+  var FALLBACK = {
+    mechanic:"memory_grid", title:"Element Symbols", subject:"Chemistry",
+    pairs:[ {a:"Hydrogen",b:"H"},{a:"Oxygen",b:"O"},{a:"Sodium",b:"Na"},{a:"Iron",b:"Fe"},{a:"Gold",b:"Au"},{a:"Carbon",b:"C"} ]
+  };
+
+  function loadInstance(){
+    var inst=null, raw=null;
+    try{
+      raw=sessionStorage.getItem("gamify_instance");
+      if(raw){
+        var p=JSON.parse(raw);
+        if(p && p.mechanic==="memory_grid" && Array.isArray(p.pairs)){
+          var pairs=p.pairs.filter(function(x){ return x && isStr(x.a) && isStr(x.b); });
+          if(pairs.length>=4){ p.pairs=pairs.slice(0,8); inst=p; }
+        }
+      }
+    }catch(e){}
+    try{ if(raw) sessionStorage.removeItem("gamify_instance"); }catch(e){}
+    if(!inst) inst=JSON.parse(JSON.stringify(FALLBACK));
+    return inst;
+  }
+
+  var INST=loadInstance();
+  var PAIRS=INST.pairs, TOTAL=PAIRS.length;
+  el("title").textContent=INST.title||"Memory Grid";
+  el("subtitle").textContent=(INST.subject?INST.subject+" · ":"")+"match every pair";
+  document.title="Gamify — "+(INST.title||"Memory Grid");
+  el("total").textContent=TOTAL;
+
+  var cards=[];
+  PAIRS.forEach(function(p,i){ cards.push({id:i,text:p.a}); cards.push({id:i,text:p.b}); });
+
+  var score=0, streak=0, misses=0, found=0;
+  var BASE=100, PENALTY=15;
+  var first=null, busy=false;
+
+  function columns(n){ return n<=8?4:(n<=12?4:(n<=16?4:5)); }
+
+  function renderGrid(){
+    var grid=el("grid");
+    grid.style.gridTemplateColumns="repeat("+columns(cards.length)+",1fr)";
+    grid.innerHTML="";
+    shuffle(cards.slice()).forEach(function(c){
+      var t=document.createElement("div");
+      t.className="tile back";
+      t.setAttribute("data-id", c.id);
+      var content=document.createElement("span");
+      content.className="content"; content.textContent=c.text;
+      t.appendChild(content);
+      t.onclick=function(){ flip(t, c); };
+      grid.appendChild(t);
+    });
+  }
+  function flip(t, c){
+    if(busy) return;
+    if(t.classList.contains("up")||t.classList.contains("matched")) return;
+    t.classList.add("up");
+    if(!first){ first={t:t,c:c}; return; }
+    if(first.t===t) return;
+    // second pick
+    if(first.c.id===c.id){
+      // match
+      busy=true;
+      streak++;
+      var gain=Math.round(BASE*(1+(streak-1)*0.5));
+      score+=gain; found++;
+      setTimeout(function(){
+        first.t.classList.add("matched"); t.classList.add("matched");
+        el("score").textContent=score; el("streak").textContent=streak; el("found").textContent=found;
+        el("toast").textContent="Match!  +"+gain+(streak>1?"  (streak ×"+streak+")":"");
+        first=null; busy=false;
+        if(found>=TOTAL) setTimeout(win, 500);
+      }, 260);
+    } else {
+      // mismatch — flip back, no fail
+      busy=true;
+      streak=0; misses++;
+      score=Math.max(0, score-PENALTY);
+      first.t.classList.add("miss"); t.classList.add("miss");
+      el("score").textContent=score; el("streak").textContent=streak;
+      el("toast").textContent="No match — reset.  −"+PENALTY;
+      var a=first.t, b=t;
+      setTimeout(function(){
+        a.classList.remove("up","miss"); b.classList.remove("up","miss");
+        first=null; busy=false;
+      }, 850);
+    }
+  }
+  function win(){
+    el("toast").textContent="";
+    var stars = misses===0?3:(misses<=2?2:1);
+    el("stars").textContent=["★☆☆","★★☆","★★★"][stars-1];
+    el("winTitle").textContent=stars===3?"Flawless memory!":"All matched!";
+    el("winSub").textContent="Score "+score+" · "+TOTAL+" pairs · "+misses+" miss"+(misses===1?"":"es");
+    el("win").classList.add("show");
+    confetti();
+  }
+  function confetti(){
+    var emo=["🎉","⭐","✨","🎊","🔵"];
+    for(var i=0;i<24;i++){ (function(i){ setTimeout(function(){
+      var s=document.createElement("div"); s.className="confetti"; s.textContent=emo[i%emo.length];
+      s.style.left=(Math.random()*100)+"vw"; s.style.animationDuration=(1.6+Math.random()*1.4)+"s";
+      document.body.appendChild(s); setTimeout(function(){ s.remove(); },3200);
+    }, i*40); })(i); }
+  }
+  function reset(){
+    score=0; streak=0; misses=0; found=0; first=null; busy=false;
+    el("score").textContent="0"; el("streak").textContent="0"; el("found").textContent="0"; el("toast").textContent="";
+    el("win").classList.remove("show");
+    renderGrid();
+  }
+  el("againBtn").onclick=reset;
+
+  renderGrid();
+})();
+</script>
+</body>
+</html>

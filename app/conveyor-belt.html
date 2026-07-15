@@ -1,0 +1,985 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gamify — Conveyor Belt (assembly line)</title>
+<style>
+  :root {
+    --belt-dark: #2b2f36;
+    --belt-light: #3d434c;
+    --accent: #ffb703;
+    --good: #2ec27e;
+    --bad: #e5484d;
+    --bg1: #1a1c2c;
+    --bg2: #3a1c5c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at top, var(--bg2), var(--bg1) 70%);
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 12px 60px;
+    overflow-x: hidden;
+  }
+
+  .hud {
+    width: 100%;
+    max-width: 900px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-weight: 700;
+    font-size: 15px;
+  }
+  .hud .pill {
+    background: rgba(255,255,255,0.08);
+    padding: 6px 14px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .hud .streak-flame { color: var(--accent); }
+
+  h1 {
+    font-size: clamp(20px, 4vw, 30px);
+    margin: 6px 0 2px;
+    text-align: center;
+    background: linear-gradient(90deg, #ffb703, #fb8500, #ff5d8f);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .subtitle {
+    opacity: 0.7;
+    font-size: 13px;
+    margin-bottom: 18px;
+    text-align: center;
+  }
+
+  .problem-card {
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    padding: 16px 24px;
+    text-align: center;
+    max-width: 900px;
+    width: 100%;
+    margin-bottom: 22px;
+  }
+  .problem-card .fn {
+    font-size: clamp(22px, 5vw, 32px);
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+  .problem-card .instr {
+    font-size: 14px;
+    opacity: 0.75;
+    margin-top: 4px;
+  }
+  .problem-card .fmt {
+    font-size: 12.5px;
+    opacity: 0.6;
+    margin-top: 8px;
+    font-style: italic;
+  }
+
+  /* Conveyor belt */
+  .belt-wrap {
+    width: 100%;
+    max-width: 900px;
+    position: relative;
+    margin-bottom: 26px;
+  }
+  .belt {
+    height: 70px;
+    border-radius: 12px;
+    background: repeating-linear-gradient(
+      45deg,
+      var(--belt-dark),
+      var(--belt-dark) 14px,
+      var(--belt-light) 14px,
+      var(--belt-light) 28px
+    );
+    background-size: 200% 100%;
+    animation: beltMove 1.2s linear infinite;
+    border: 3px solid #111;
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .belt.paused { animation-play-state: paused; }
+  @keyframes beltMove {
+    from { background-position: 0 0; }
+    to { background-position: -40px 0; }
+  }
+
+  .stations {
+    position: absolute;
+    top: -18px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 4%;
+    pointer-events: none;
+  }
+  .station-marker {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 90px;
+  }
+  .station-dot {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: #4a4f5a;
+    border: 3px solid #1a1c2c;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 14px;
+    color: #cfd3da;
+    transition: all 0.25s ease;
+  }
+  .station-marker.done .station-dot {
+    background: var(--good);
+    color: #fff;
+    box-shadow: 0 0 14px rgba(46,194,126,0.7);
+  }
+  .station-marker.active .station-dot {
+    background: var(--accent);
+    color: #1a1c2c;
+    transform: scale(1.15);
+    box-shadow: 0 0 16px rgba(255,183,3,0.8);
+  }
+  .station-label {
+    font-size: 10.5px;
+    margin-top: 4px;
+    text-align: center;
+    opacity: 0.75;
+    max-width: 90px;
+  }
+
+  .part-box {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: #fff;
+    color: #1a1c2c;
+    font-weight: 800;
+    font-size: 13px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+    transition: left 0.6s cubic-bezier(.4,1.6,.6,1);
+    white-space: nowrap;
+    z-index: 3;
+    border: 3px solid var(--accent);
+  }
+  .part-box.pop { animation: pop 0.4s ease; }
+  @keyframes pop {
+    0% { transform: translate(-50%,-50%) scale(1); }
+    50% { transform: translate(-50%,-50%) scale(1.35); }
+    100% { transform: translate(-50%,-50%) scale(1); }
+  }
+  .part-box.shake { animation: shake 0.35s ease; }
+  @keyframes shake {
+    0%,100% { transform: translate(-50%,-50%) rotate(0); }
+    25% { transform: translate(-58%,-50%) rotate(-4deg); }
+    75% { transform: translate(-42%,-50%) rotate(4deg); }
+  }
+
+  /* Station panel with choices */
+  .panel {
+    width: 100%;
+    max-width: 900px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    padding: 20px;
+    text-align: center;
+  }
+  .panel h2 {
+    margin: 0 0 4px;
+    font-size: 17px;
+  }
+  .panel .panel-sub {
+    font-size: 13px;
+    opacity: 0.7;
+    margin-bottom: 16px;
+  }
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 14px;
+  }
+  .choice {
+    background: linear-gradient(180deg, #454b57, #363b45);
+    border: 2px solid rgba(255,255,255,0.12);
+    border-radius: 14px;
+    padding: 18px 10px;
+    font-size: 16px;
+    font-weight: 700;
+    color: #fff;
+    cursor: pointer;
+    transition: transform 0.12s ease, border-color 0.2s ease, background 0.2s ease;
+    user-select: none;
+  }
+  .choice:hover { transform: translateY(-3px); border-color: var(--accent); }
+  .choice:active { transform: translateY(0px) scale(0.97); }
+  .choice.correct-flash {
+    background: linear-gradient(180deg, var(--good), #1a8f5c);
+    border-color: #9dffce;
+  }
+  .choice.wrong-flash {
+    background: linear-gradient(180deg, var(--bad), #a52a2f);
+    border-color: #ffb3b3;
+  }
+  .choice[disabled] { pointer-events: none; opacity: 0.55; }
+
+  .toast {
+    margin-top: 14px;
+    font-size: 13.5px;
+    min-height: 18px;
+    font-weight: 600;
+  }
+  .toast.good { color: #7bffb8; }
+  .toast.bad { color: #ff9a9a; }
+
+  /* Win screen */
+  .win-card {
+    width: 100%;
+    max-width: 900px;
+    text-align: center;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 20px;
+    padding: 32px 20px;
+    display: none;
+  }
+  .win-card.show { display: block; animation: fadeUp 0.5s ease; }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .stars { font-size: 40px; letter-spacing: 6px; margin: 8px 0 4px; }
+  .final-fn {
+    font-size: clamp(22px, 5vw, 30px);
+    font-weight: 800;
+    color: var(--accent);
+    margin: 14px 0;
+  }
+  .play-again {
+    margin-top: 18px;
+    background: var(--accent);
+    color: #1a1c2c;
+    border: none;
+    padding: 12px 28px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .play-again:hover { filter: brightness(1.08); }
+  .new-problem {
+    margin-top: 18px;
+    margin-left: 10px;
+    background: rgba(255,255,255,0.12);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.25);
+    padding: 12px 24px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .new-problem:hover { background: rgba(255,255,255,0.2); }
+
+  .confetti-piece {
+    position: fixed;
+    top: -10px;
+    width: 8px;
+    height: 14px;
+    z-index: 50;
+    animation: fall linear forwards;
+  }
+  @keyframes fall {
+    to { transform: translateY(110vh) rotate(540deg); opacity: 0.2; }
+  }
+
+  footer {
+    margin-top: 26px;
+    font-size: 11.5px;
+    opacity: 0.45;
+    text-align: center;
+    max-width: 600px;
+  }
+
+  /* ---- Start screen (JSON loader) ---- */
+  .start-screen {
+    width: 100%;
+    max-width: 760px;
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 18px;
+    padding: 26px 24px 30px;
+  }
+  .start-screen h2 {
+    margin: 0 0 6px;
+    font-size: 19px;
+  }
+  .start-screen p.hint {
+    font-size: 13px;
+    opacity: 0.7;
+    margin: 0 0 16px;
+    line-height: 1.5;
+  }
+  #jsonInput {
+    width: 100%;
+    min-height: 240px;
+    background: #14161f;
+    color: #e8ecf5;
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    padding: 14px;
+    font-family: 'SF Mono', 'Consolas', 'Menlo', monospace;
+    font-size: 12.5px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  #jsonInput:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .start-actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+  }
+  .btn-load {
+    background: var(--accent);
+    color: #1a1c2c;
+    border: none;
+    padding: 13px 30px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .btn-load:hover { filter: brightness(1.08); }
+  .btn-sample {
+    background: rgba(255,255,255,0.1);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.22);
+    padding: 13px 22px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .btn-sample:hover { background: rgba(255,255,255,0.18); }
+
+  .errors {
+    margin-top: 16px;
+    display: none;
+  }
+  .errors.show { display: block; }
+  .errors .err-head {
+    color: #ff9a9a;
+    font-weight: 700;
+    font-size: 14px;
+    margin-bottom: 8px;
+  }
+  .errors ul {
+    margin: 0;
+    padding-left: 20px;
+  }
+  .errors li {
+    color: #ffc4c4;
+    font-size: 13px;
+    margin-bottom: 5px;
+    line-height: 1.45;
+  }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <a href="../" style="position:fixed;top:10px;left:12px;z-index:9999;color:#eef0ff;text-decoration:none;font:600 14px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:6px 12px">‹ Menu</a>
+
+  <!-- ============ START SCREEN ============ -->
+  <div id="startWrap" style="width:100%; display:flex; flex-direction:column; align-items:center;">
+    <h1>The Assembly Line</h1>
+    <div class="subtitle">Gamify · Paste AI-generated problem JSON to play</div>
+
+    <div class="start-screen">
+      <h2>Load a problem</h2>
+      <p class="hint">
+        Paste the JSON a claude.ai chat generated (see <em>Conveyor Belt Generation Prompt.md</em>),
+        then press <strong>Load Game</strong>. The game checks it against the contract first and
+        will tell you exactly what's wrong if anything doesn't fit. No backend, no API — just paste and play.
+      </p>
+      <textarea id="jsonInput" placeholder='Paste your Conveyor Belt problem JSON here…'></textarea>
+      <div class="start-actions">
+        <button class="btn-load" id="loadBtn">Load Game</button>
+        <button class="btn-sample" id="sampleBtn">Fill sample problem</button>
+      </div>
+
+      <h2 style="margin-top:22px;">…or generate from a problem</h2>
+      <p class="hint">
+        Type a problem — or attach a photo or PDF of one — and press <strong>Generate</strong>.
+        (Needs the local server running: <em>backend/README.md</em>.)
+      </p>
+      <textarea id="problemInput" style="min-height:64px;" placeholder="Type any multi-step problem — e.g. balance Fe + O₂ → Fe₂O₃, or convert 90 km/h to m/s"></textarea>
+      <input type="file" id="photoInput" accept="image/*,application/pdf,.pdf" style="margin-top:8px;">
+      <div class="start-actions">
+        <button class="btn-load" id="genBtn">Generate</button>
+      </div>
+
+      <div class="errors" id="errorBox">
+        <div class="err-head">Couldn't load this problem:</div>
+        <ul id="errorList"></ul>
+      </div>
+    </div>
+
+    <footer>
+      Stage B kit — this is the zero-backend playtest harness. A claude.ai chat writes the problem,
+      you paste it here, you playtest. Same scaffold as the original Conveyor Belt POC.
+    </footer>
+  </div>
+
+  <!-- ============ GAME SCREEN (hidden until a problem loads) ============ -->
+  <div id="gameWrap" class="hidden" style="width:100%; display:flex; flex-direction:column; align-items:center;">
+    <div class="hud">
+      <div class="pill">⭐ Score: <span id="score">0</span></div>
+      <div class="pill streak-flame">🔥 Streak: <span id="streak">0</span></div>
+    </div>
+
+    <h1>The Assembly Line</h1>
+    <div class="subtitle" id="gameSubtitle">Gamify · Station-by-station build</div>
+
+    <div class="problem-card">
+      <div class="fn" id="problemFn"></div>
+      <div class="instr" id="problemInstr"></div>
+      <div class="fmt hidden" id="problemFmt"></div>
+    </div>
+
+    <div class="belt-wrap">
+      <div class="stations" id="stations"></div>
+      <div class="belt" id="belt">
+        <div class="part-box" id="partBox"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel">
+      <h2 id="panelTitle"></h2>
+      <div class="panel-sub" id="panelSub"></div>
+      <div class="choices" id="choices"></div>
+      <div class="toast" id="toast"></div>
+    </div>
+
+    <div class="win-card" id="winCard">
+      <div style="font-size:14px; opacity:0.7;">SOLVED</div>
+      <div class="stars" id="stars">⭐⭐⭐</div>
+      <div class="final-fn" id="finalFn"></div>
+      <div id="winSummary" style="opacity:0.8; font-size:14px;"></div>
+      <div>
+        <button class="play-again" onclick="resetGame()">Run It Again</button>
+        <button class="new-problem" onclick="backToStart()">Load a New Problem</button>
+      </div>
+    </div>
+
+    <footer>
+      Proof-of-concept for Gamify — validating whether the "conveyor belt" mechanic makes a multi-step
+      problem feel like an assembly line instead of a worksheet.
+    </footer>
+  </div>
+
+<script>
+/* =========================================================
+   Stage B — Conveyor Belt v2
+   Loads a problem from pasted JSON, validates it against the
+   Conveyor Belt JSON Contract, then runs the original POC engine.
+   Vanilla single-file, no build step, no dependencies.
+   ========================================================= */
+
+/* ---------- The ready-to-paste sample (subject-neutral: recipe scaling + unit conversion) ---------- */
+const SAMPLE_JSON = {
+  "mechanic": "conveyor_belt",
+  "problem": {
+    "statement": "A recipe for 4 servings needs 300 g of flour. You are making 10 servings. How much flour is that, in kilograms?",
+    "instruction": "Send it down the line and assemble the amount of flour in kilograms.",
+    "answer_format": "Give the answer in kilograms."
+  },
+  "part_start": "4 servings → 300 g;  want 10 servings",
+  "final_answer": "0.75 kg of flour",
+  "stations": [
+    {
+      "skill_tag": "find_unit_rate",
+      "type": "mc",
+      "title": "Station 1 — Flour per serving",
+      "label": "Per serving",
+      "prompt": "How much flour does ONE serving need?",
+      "correct": "75 g  (300 ÷ 4)",
+      "stamp": "75 g / serving",
+      "distractors": [
+        { "text": "1200 g  (300 × 4)", "misconception_tag": "multiplied_instead_of_divided" },
+        { "text": "296 g  (300 − 4)", "misconception_tag": "subtracted_instead_of_divided" }
+      ]
+    },
+    {
+      "skill_tag": "scale_up",
+      "type": "mc",
+      "title": "Station 2 — Scale to 10 servings",
+      "label": "× 10",
+      "prompt": "At 75 g per serving, how much flour for 10 servings?",
+      "correct": "750 g  (75 × 10)",
+      "stamp": "750 g",
+      "distractors": [
+        { "text": "85 g  (75 + 10)", "misconception_tag": "added_instead_of_multiplied" },
+        { "text": "7.5 g", "misconception_tag": "decimal_place_error" }
+      ]
+    },
+    {
+      "skill_tag": "convert_units",
+      "type": "mc",
+      "title": "Station 3 — Grams to kilograms",
+      "label": "g → kg",
+      "prompt": "Convert 750 g to kilograms.",
+      "correct": "0.75 kg  (750 ÷ 1000)",
+      "stamp": "0.75 kg",
+      "distractors": [
+        { "text": "750000 kg  (750 × 1000)", "misconception_tag": "inverted_conversion_factor" },
+        { "text": "75 kg  (750 ÷ 10)", "misconception_tag": "wrong_prefix_factor" }
+      ]
+    }
+  ]
+};
+
+/* ---------- Validation against the contract ---------- */
+function isNonEmptyString(v) { return typeof v === 'string' && v.trim().length > 0; }
+function norm(s) { return String(s).replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+// Returns { ok: true, data } or { ok: false, errors: [ ... ] }
+function validateProblem(raw) {
+  const errors = [];
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (e) {
+    return { ok: false, errors: ["That isn't valid JSON. Check for a missing comma, quote, or bracket — the parser said: " + e.message] };
+  }
+
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return { ok: false, errors: ["The top level should be a single JSON object { … }, not a list or a bare value."] };
+  }
+
+  if ('mechanic' in data && data.mechanic !== 'conveyor_belt') {
+    errors.push('The "mechanic" field is "' + data.mechanic + '", but this game only plays "conveyor_belt" problems. Did you paste JSON meant for a different mechanic?');
+  }
+
+  if (typeof data.problem !== 'object' || data.problem === null || Array.isArray(data.problem)) {
+    errors.push('Missing the "problem" object (it holds the statement shown on the card).');
+  } else if (!isNonEmptyString(data.problem.statement)) {
+    errors.push('"problem.statement" is missing or empty — that\'s the function/expression shown on the problem card.');
+  }
+
+  if (!isNonEmptyString(data.final_answer)) {
+    errors.push('"final_answer" is missing or empty — that\'s the answer shown on the win screen.');
+  }
+
+  if (!Array.isArray(data.stations)) {
+    errors.push('"stations" is missing or isn\'t a list. It should be an array of 2–5 station objects.');
+  } else {
+    if (data.stations.length < 2 || data.stations.length > 5) {
+      errors.push('"stations" has ' + data.stations.length + ' entries, but the contract requires between 2 and 5.');
+    }
+    data.stations.forEach(function (st, i) {
+      const n = i + 1;
+      if (typeof st !== 'object' || st === null || Array.isArray(st)) {
+        errors.push('Station ' + n + ' isn\'t an object.');
+        return;
+      }
+      if (!isNonEmptyString(st.prompt)) errors.push('Station ' + n + ': "prompt" is missing or empty.');
+      if (!isNonEmptyString(st.correct)) errors.push('Station ' + n + ': "correct" is missing or empty.');
+      if (!isNonEmptyString(st.skill_tag)) errors.push('Station ' + n + ': "skill_tag" is missing or empty.');
+      if ('type' in st && st.type !== 'mc') {
+        errors.push('Station ' + n + ': type "' + st.type + '" isn\'t supported yet — v2 only renders "mc" (3-option multiple choice).');
+      }
+      if (!Array.isArray(st.distractors)) {
+        errors.push('Station ' + n + ': "distractors" is missing or isn\'t a list. It needs exactly 2.');
+      } else {
+        if (st.distractors.length !== 2) {
+          errors.push('Station ' + n + ': has ' + st.distractors.length + ' distractors, but exactly 2 are required (so each checkpoint is 3-option).');
+        }
+        st.distractors.forEach(function (d, di) {
+          if (typeof d !== 'object' || d === null || Array.isArray(d)) {
+            errors.push('Station ' + n + ', distractor ' + (di + 1) + ' isn\'t an object with { text, misconception_tag }.');
+            return;
+          }
+          if (!isNonEmptyString(d.text)) errors.push('Station ' + n + ', distractor ' + (di + 1) + ': "text" is missing or empty.');
+          if (!isNonEmptyString(d.misconception_tag)) errors.push('Station ' + n + ', distractor ' + (di + 1) + ': "misconception_tag" is missing or empty.');
+        });
+        // duplicate-of-correct check (the one correctness guard the game can do)
+        if (isNonEmptyString(st.correct)) {
+          st.distractors.forEach(function (d, di) {
+            if (d && isNonEmptyString(d.text) && norm(d.text) === norm(st.correct)) {
+              errors.push('Station ' + n + ', distractor ' + (di + 1) + ' is identical to the correct answer. Distractors must be wrong answers.');
+            }
+          });
+        }
+      }
+    });
+  }
+
+  if (errors.length) return { ok: false, errors: errors };
+  return { ok: true, data: data };
+}
+
+/* ---------- Adapt validated contract JSON into the engine's station shape ---------- */
+function buildStationsFromData(data) {
+  return data.stations.map(function (st, i) {
+    const options = [{ text: st.correct, correct: true }].concat(
+      st.distractors.map(function (d) { return { text: d.text, correct: false }; })
+    );
+    return {
+      title: isNonEmptyString(st.title) ? st.title : ('Station ' + (i + 1)),
+      sub: st.prompt,
+      label: isNonEmptyString(st.label) ? st.label : ('Step ' + (i + 1)),
+      partAfter: isNonEmptyString(st.stamp) ? st.stamp : st.correct,
+      options: options
+    };
+  });
+}
+
+/* ---------- Game state ---------- */
+let stations = [];
+let problemMeta = null;
+let current = 0;
+let score = 0;
+let streak = 0;
+let mistakes = 0;
+
+/* ---------- Element refs ---------- */
+const startWrap = document.getElementById('startWrap');
+const gameWrap = document.getElementById('gameWrap');
+const jsonInput = document.getElementById('jsonInput');
+const loadBtn = document.getElementById('loadBtn');
+const sampleBtn = document.getElementById('sampleBtn');
+const errorBox = document.getElementById('errorBox');
+const errorList = document.getElementById('errorList');
+
+const stationsEl = document.getElementById('stations');
+const beltEl = document.getElementById('belt');
+const partBox = document.getElementById('partBox');
+const panelTitle = document.getElementById('panelTitle');
+const panelSub = document.getElementById('panelSub');
+const choicesEl = document.getElementById('choices');
+const toastEl = document.getElementById('toast');
+const scoreEl = document.getElementById('score');
+const streakEl = document.getElementById('streak');
+const winCard = document.getElementById('winCard');
+const winSummary = document.getElementById('winSummary');
+const starsEl = document.getElementById('stars');
+const problemFn = document.getElementById('problemFn');
+const problemInstr = document.getElementById('problemInstr');
+const problemFmt = document.getElementById('problemFmt');
+const finalFn = document.getElementById('finalFn');
+
+/* ---------- Start-screen wiring ---------- */
+loadBtn.addEventListener('click', function () {
+  const result = validateProblem(jsonInput.value);
+  if (!result.ok) {
+    showErrors(result.errors);
+    return;
+  }
+  errorBox.classList.remove('show');
+  startGameWith(result.data);
+});
+
+sampleBtn.addEventListener('click', function () {
+  jsonInput.value = JSON.stringify(SAMPLE_JSON, null, 2);
+  errorBox.classList.remove('show');
+});
+
+/* ---------- Generate-from-problem wiring (Phase 2 seam) ----------
+ * Calls the local backend (backend/server.js), which holds the API key and the
+ * generation prompt. The returned JSON is fed through the SAME validateProblem
+ * + startGameWith path as a manual paste — no second code path for loading.  */
+const genBtn = document.getElementById('genBtn');
+const problemInput = document.getElementById('problemInput');
+const photoInput = document.getElementById('photoInput');
+const BACKEND_URL = 'http://localhost:3000/generate';
+
+genBtn.addEventListener('click', async function () {
+  errorBox.classList.remove('show');
+  const problem = problemInput.value.trim();
+  const file = photoInput.files[0];
+  if (!problem && !file) { showErrors(['Type a problem or attach a photo first.']); return; }
+  genBtn.disabled = true;
+  const oldLabel = genBtn.textContent;
+  genBtn.textContent = 'Generating…';
+  try {
+    const body = { mechanic: 'conveyor_belt' };
+    if (problem) body.problem = problem;
+    if (file) {
+      const data = await new Promise(function (resolve, reject) {
+        const r = new FileReader();
+        r.onload = function () { resolve(String(r.result).split(',')[1]); };
+        r.onerror = reject;
+        r.readAsDataURL(file);
+      });
+      var mediaType = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      body.file = { media_type: mediaType, data: data };
+    }
+    const resp = await fetch(BACKEND_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const out = await resp.json();
+    if (out.refused) {
+      showErrors(['The generator declined this problem (that\'s intentional for non-decomposable input): ' + out.message]);
+      return;
+    }
+    if (!resp.ok || out.error) {
+      showErrors([out.error || ('Backend error (' + resp.status + ').')].concat(out.details || []));
+      return;
+    }
+    jsonInput.value = JSON.stringify(out.game, null, 2); // visible + hand-editable, user override wins
+    const result = validateProblem(jsonInput.value);
+    if (!result.ok) { showErrors(result.errors); return; }
+    startGameWith(result.data);
+  } catch (e) {
+    showErrors([
+      'Couldn\'t reach the local backend at ' + BACKEND_URL + ' — is it running? (cd backend && npm start)',
+      'The paste box above still works without it. Details: ' + String(e)
+    ]);
+  } finally {
+    genBtn.disabled = false;
+    genBtn.textContent = oldLabel;
+  }
+});
+
+function showErrors(list) {
+  errorList.innerHTML = '';
+  list.forEach(function (msg) {
+    const li = document.createElement('li');
+    li.textContent = msg;
+    errorList.appendChild(li);
+  });
+  errorBox.classList.add('show');
+}
+
+/* ---------- Boot a validated problem into the game ---------- */
+function startGameWith(data) {
+  problemMeta = data;
+  stations = buildStationsFromData(data);
+
+  // Problem card
+  problemFn.innerHTML = data.problem.statement;
+  problemInstr.textContent = isNonEmptyString(data.problem.instruction)
+    ? data.problem.instruction
+    : 'Send it down the line and assemble the answer.';
+  if (isNonEmptyString(data.problem.answer_format)) {
+    problemFmt.textContent = '📐 ' + data.problem.answer_format;
+    problemFmt.classList.remove('hidden');
+  } else {
+    problemFmt.classList.add('hidden');
+  }
+  finalFn.innerHTML = data.final_answer;
+
+  startWrap.classList.add('hidden');
+  gameWrap.classList.remove('hidden');
+  resetGame();
+}
+
+function backToStart() {
+  winCard.classList.remove('show');
+  gameWrap.classList.add('hidden');
+  startWrap.classList.remove('hidden');
+}
+
+/* ---------- Original POC engine (unchanged behavior) ---------- */
+function partStartText() {
+  return (problemMeta && isNonEmptyString(problemMeta.part_start))
+    ? problemMeta.part_start
+    : (problemMeta ? problemMeta.problem.statement : '');
+}
+
+function buildStationMarkers() {
+  stationsEl.innerHTML = '';
+  stations.forEach((s, i) => {
+    const marker = document.createElement('div');
+    marker.className = 'station-marker';
+    marker.id = 'marker-' + i;
+    marker.innerHTML = `<div class="station-dot">${i+1}</div><div class="station-label">${s.label}</div>`;
+    stationsEl.appendChild(marker);
+  });
+  updateMarkers();
+}
+
+function updateMarkers() {
+  stations.forEach((s, i) => {
+    const m = document.getElementById('marker-' + i);
+    m.classList.remove('active', 'done');
+    if (i < current) m.classList.add('done');
+    else if (i === current) m.classList.add('active');
+  });
+}
+
+function positionPart() {
+  const total = stations.length;
+  const pctStart = 4;
+  const pctEnd = 96;
+  const span = pctEnd - pctStart;
+  const pct = pctStart + (span * (current) / (total - 1 || 1));
+  partBox.style.left = pct + '%';
+}
+
+function renderStation() {
+  if (current >= stations.length) {
+    return showWin();
+  }
+  const s = stations[current];
+  panelTitle.textContent = s.title;
+  panelSub.textContent = s.sub;
+  toastEl.textContent = '';
+  toastEl.className = 'toast';
+  choicesEl.innerHTML = '';
+
+  // shuffle options for replay variety
+  const opts = [...s.options];
+  for (let i = opts.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [opts[i], opts[j]] = [opts[j], opts[i]];
+  }
+
+  opts.forEach(opt => {
+    const btn = document.createElement('div');
+    btn.className = 'choice';
+    btn.textContent = opt.text;
+    btn.onclick = () => handleChoice(btn, opt.correct, s);
+    choicesEl.appendChild(btn);
+  });
+
+  updateMarkers();
+  positionPart();
+}
+
+function handleChoice(btn, correct, station) {
+  const allChoices = choicesEl.querySelectorAll('.choice');
+  allChoices.forEach(c => c.setAttribute('disabled', 'true'));
+
+  if (correct) {
+    btn.classList.add('correct-flash');
+    streak++;
+    const multiplier = 1 + Math.min(streak - 1, 4) * 0.25;
+    const gained = Math.round(100 * multiplier);
+    score += gained;
+    scoreEl.textContent = score;
+    streakEl.textContent = streak;
+    toastEl.textContent = streak >= 3 ? `Nice! +${gained} pts (streak x${multiplier.toFixed(2)}) 🔥` : `Correct! +${gained} pts`;
+    toastEl.classList.add('good');
+
+    partBox.textContent = station.partAfter;
+    partBox.classList.add('pop');
+    setTimeout(() => partBox.classList.remove('pop'), 400);
+
+    setTimeout(() => {
+      current++;
+      renderStation();
+    }, 650);
+  } else {
+    btn.classList.add('wrong-flash');
+    streak = 0;
+    mistakes++;
+    score = Math.max(0, score - 20);
+    scoreEl.textContent = score;
+    streakEl.textContent = streak;
+    toastEl.textContent = 'Not quite — streak reset. Try again!';
+    toastEl.classList.add('bad');
+
+    partBox.classList.add('shake');
+    setTimeout(() => partBox.classList.remove('shake'), 350);
+
+    setTimeout(() => {
+      allChoices.forEach(c => {
+        c.removeAttribute('disabled');
+        c.classList.remove('wrong-flash');
+      });
+    }, 500);
+  }
+}
+
+function showWin() {
+  document.getElementById('panel').style.display = 'none';
+  beltEl.classList.add('paused');
+  winCard.classList.add('show');
+
+  let starCount = 3;
+  if (mistakes >= 2 && mistakes < 4) starCount = 2;
+  if (mistakes >= 4) starCount = 1;
+  starsEl.textContent = '⭐'.repeat(starCount) + '☆'.repeat(3 - starCount);
+
+  winSummary.textContent = `Final score: ${score} · Mistakes: ${mistakes} · Best streak reached this run.`;
+  launchConfetti();
+}
+
+function launchConfetti() {
+  const colors = ['#ffb703','#fb8500','#ff5d8f','#2ec27e','#8ecae6'];
+  for (let i = 0; i < 60; i++) {
+    const piece = document.createElement('div');
+    piece.className = 'confetti-piece';
+    piece.style.left = Math.random() * 100 + 'vw';
+    piece.style.background = colors[Math.floor(Math.random()*colors.length)];
+    piece.style.animationDuration = (2 + Math.random() * 1.5) + 's';
+    piece.style.opacity = 0.9;
+    document.body.appendChild(piece);
+    setTimeout(() => piece.remove(), 3800);
+  }
+}
+
+function resetGame() {
+  current = 0;
+  score = 0;
+  streak = 0;
+  mistakes = 0;
+  scoreEl.textContent = '0';
+  streakEl.textContent = '0';
+  partBox.textContent = partStartText();
+  beltEl.classList.remove('paused');
+  winCard.classList.remove('show');
+  document.getElementById('panel').style.display = 'block';
+  buildStationMarkers();
+  renderStation();
+}
+
+/* ---------- Auto-boot from the upload app (sessionStorage handoff) ----------
+ * The landing app (backend GET /) stores the generated instance in
+ * sessionStorage.gamify_instance and redirects here. Same validateProblem +
+ * startGameWith path as a manual paste - no second loading code path.      */
+(function () {
+  try {
+    var raw = sessionStorage.getItem('gamify_instance');
+    if (!raw) return;
+    sessionStorage.removeItem('gamify_instance'); // one-shot: replay uses the normal start screen
+    var inst = JSON.parse(raw);
+    if (!inst || inst.mechanic !== 'conveyor_belt') return;
+    var result = validateProblem(JSON.stringify(inst));
+    if (result.ok) { jsonInput.value = JSON.stringify(inst, null, 2); startGameWith(result.data); }
+    else showErrors(result.errors);
+  } catch (e) { /* fall through to the normal start screen */ }
+})();
+</script>
+
+</body>
+</html>

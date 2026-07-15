@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gamify — Card Match</title>
+<!--
+  ================================================================
+  GAMIFY · CARD MATCH (Concentration) — parameterized renderer
+  Loads a generated instance from sessionStorage.gamify_instance:
+    { mechanic:"card_match", title, subject, side_a_label, side_b_label,
+      pairs:[{a,b}, ...] }   (4-8 pairs)
+  Falls back to a subject-neutral demo (country ↔ capital) when no
+  instance is present, so the file stays playable standalone.
+
+  HOW THIS FORMAT TEACHES (the pattern that generalizes):
+  - Retrieval practice, not recognition: pairing A with B forces recall.
+  - Paired-associate learning: the brain stores A<->B as a linked pair.
+  - Face-down memory adds a light second loop without content pressure.
+  - No fail state: wrong pair shakes, resets streak, docks 20, play on.
+  ================================================================
+-->
+<style>
+  :root{
+    --felt-1:#0b3b34; --felt-2:#06251f;
+    --ink:#eaf6f2; --muted:#8fb7ae;
+    --cyan:#28e0c8; --gold:#f3c34d; --rose:#ff6b6b;
+    --card-back:#0f4a41; --card-face:#0d2f2a;
+    --fn:#28e0c8; --dv:#f3c34d;
+    --shadow:rgba(0,0,0,.45);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:radial-gradient(120% 120% at 50% 0%,var(--felt-1),var(--felt-2));
+    color:var(--ink); min-height:100%; display:flex; flex-direction:column;
+    align-items:center; padding:18px 14px 40px;
+  }
+  h1{font-size:20px; letter-spacing:.5px; font-weight:700; text-align:center}
+  h1 .sub{display:block; font-size:12px; color:var(--muted); font-weight:500; margin-top:2px}
+
+  /* HUD */
+  .hud{
+    width:100%; max-width:560px; display:flex; gap:8px; margin:16px 0 6px;
+  }
+  .stat{
+    flex:1; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.08);
+    border-radius:12px; padding:8px 6px; text-align:center;
+  }
+  .stat .k{font-size:10px; text-transform:uppercase; letter-spacing:1px; color:var(--muted)}
+  .stat .v{font-size:20px; font-weight:800; margin-top:2px}
+  .stat.streak .v{color:var(--gold)}
+  .mult{font-size:11px; color:var(--gold); font-weight:700}
+  .nofail{font-size:11px; color:var(--muted); margin:2px 0 10px}
+  .nofail b{color:var(--cyan)}
+
+  /* Board */
+  .board{
+    width:100%; max-width:560px;
+    display:grid; grid-template-columns:repeat(4,1fr); gap:10px;
+  }
+  .card{ aspect-ratio:3/4; perspective:800px; cursor:pointer; }
+  .inner{
+    position:relative; width:100%; height:100%;
+    transform-style:preserve-3d; transition:transform .35s cubic-bezier(.2,.7,.3,1.4);
+  }
+  .card.flipped .inner, .card.matched .inner{ transform:rotateY(180deg); }
+  .face{
+    position:absolute; inset:0; backface-visibility:hidden;
+    border-radius:14px; display:flex; align-items:center; justify-content:center;
+    box-shadow:0 6px 14px var(--shadow); border:1px solid rgba(255,255,255,.08);
+    padding:6px; text-align:center;
+  }
+  .back{
+    background:
+      repeating-linear-gradient(45deg,rgba(255,255,255,.04) 0 8px,transparent 8px 16px),
+      var(--card-back);
+  }
+  .back::after{content:"?"; font-size:30px; color:rgba(255,255,255,.18); font-weight:700}
+  .front{
+    background:var(--card-face); transform:rotateY(180deg);
+    flex-direction:column; gap:6px;
+  }
+  .expr{font-size:24px; font-weight:700; line-height:1.1; overflow-wrap:anywhere}
+  .expr.mid{font-size:16px}
+  .expr.small{font-size:12.5px; font-weight:600; line-height:1.25}
+  .tag{
+    font-size:10px; letter-spacing:1px; text-transform:uppercase; font-weight:800;
+    padding:2px 8px; border-radius:999px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .tag.fn{color:#03231f; background:var(--fn)}
+  .tag.dv{color:#2a1c02; background:var(--dv)}
+  .card.matched .front{
+    box-shadow:0 0 0 2px var(--gold), 0 0 18px rgba(243,195,77,.5);
+    animation:pop .4s ease;
+  }
+  .card.wrong .front{ animation:shake .4s ease; box-shadow:0 0 0 2px var(--rose) }
+  @keyframes pop{0%{transform:rotateY(180deg) scale(1)}40%{transform:rotateY(180deg) scale(1.12)}100%{transform:rotateY(180deg) scale(1)}}
+  @keyframes shake{0%,100%{transform:rotateY(180deg) translateX(0)}20%{transform:rotateY(180deg) translateX(-7px)}40%{transform:rotateY(180deg) translateX(7px)}60%{transform:rotateY(180deg) translateX(-5px)}80%{transform:rotateY(180deg) translateX(5px)}}
+
+  .toast{height:18px; margin-top:12px; font-size:13px; font-weight:700; color:var(--gold); opacity:0; transition:opacity .2s}
+  .toast.show{opacity:1}
+
+  /* Win overlay */
+  .overlay{
+    position:fixed; inset:0; background:rgba(3,18,15,.86); backdrop-filter:blur(4px);
+    display:none; align-items:center; justify-content:center; z-index:20;
+  }
+  .overlay.show{display:flex}
+  .panel{
+    background:linear-gradient(160deg,#0e453d,#08302a); border:1px solid rgba(255,255,255,.12);
+    border-radius:20px; padding:28px 26px; width:min(90vw,360px); text-align:center;
+    box-shadow:0 20px 60px rgba(0,0,0,.5);
+  }
+  .panel h2{font-size:22px; margin-bottom:4px}
+  .stars{font-size:40px; letter-spacing:6px; margin:10px 0}
+  .star{opacity:.25} .star.on{opacity:1; filter:drop-shadow(0 0 8px rgba(243,195,77,.7))}
+  .panel .line{color:var(--muted); font-size:13px; margin:4px 0}
+  .panel .big{font-size:34px; font-weight:800; color:var(--gold); margin:6px 0}
+  button.play{
+    margin-top:16px; width:100%; padding:12px; border:0; border-radius:12px; cursor:pointer;
+    background:var(--cyan); color:#03231f; font-weight:800; font-size:15px;
+  }
+  button.play:active{transform:translateY(1px)}
+  a.again{display:block; margin-top:10px; font-size:12px; color:var(--muted)}
+  canvas.confetti{position:fixed; inset:0; pointer-events:none; z-index:19}
+</style>
+</head>
+<body>
+  <a href="../" style="position:fixed;top:10px;left:12px;z-index:9999;color:#cfe9d4;text-decoration:none;font:600 14px -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.15);border-radius:999px;padding:6px 12px">‹ Menu</a>
+  <h1><span id="gameTitle">Capital Match</span><span class="sub" id="gameSub">flip two cards · pair each country with its capital</span></h1>
+
+  <div class="hud">
+    <div class="stat"><div class="k">Score</div><div class="v" id="score">0</div></div>
+    <div class="stat streak"><div class="k">Streak</div><div class="v" id="streak">0</div><div class="mult" id="mult">×1</div></div>
+    <div class="stat"><div class="k">Pairs</div><div class="v" id="pairs">0/8</div></div>
+    <div class="stat"><div class="k">Time</div><div class="v" id="time">0:00</div></div>
+  </div>
+  <div class="nofail">No fail state — a wrong pair just <b>shakes</b>, resets your streak, and docks 20. You always finish.</div>
+
+  <div class="board" id="board"></div>
+  <div class="toast" id="toast"></div>
+
+  <div class="overlay" id="overlay">
+    <div class="panel">
+      <h2 id="winTitle">Cleared!</h2>
+      <div class="stars" id="stars"></div>
+      <div class="big" id="finalScore">0</div>
+      <div class="line" id="winStats"></div>
+      <button class="play" id="replay">Play again</button>
+      <a class="again" href="../">← generate another game</a>
+    </div>
+  </div>
+  <canvas class="confetti" id="confetti"></canvas>
+
+<script>
+// ---- CONTENT: generated instance (sessionStorage) or the verified fallback ----
+// Subject-neutral demo pairs — only shown if this renderer is opened directly
+// with no generated instance. The real flow replaces these via sessionStorage.
+const DEFAULT_PAIRS = [
+  { fn:"France",  dv:"Paris" },
+  { fn:"Japan",   dv:"Tokyo" },
+  { fn:"Egypt",   dv:"Cairo" },
+  { fn:"Brazil",  dv:"Brasília" },
+  { fn:"Canada",  dv:"Ottawa" },
+  { fn:"Kenya",   dv:"Nairobi" },
+  { fn:"Norway",  dv:"Oslo" },
+  { fn:"Peru",    dv:"Lima" },
+];
+let PAIRS = DEFAULT_PAIRS;
+let META = { title:"Capital Match", sub:"flip two cards · pair each country with its capital", aTag:"Country", bTag:"Capital" };
+
+(function loadInstance(){
+  try {
+    const raw = sessionStorage.getItem('gamify_instance');
+    if (!raw) return;
+    const inst = JSON.parse(raw);
+    if (!inst || inst.mechanic !== 'card_match' || !Array.isArray(inst.pairs)) return;
+    const clean = inst.pairs.filter(p => p && typeof p.a === 'string' && typeof p.b === 'string' && p.a.trim() && p.b.trim());
+    if (clean.length < 4) return;
+    sessionStorage.removeItem('gamify_instance'); // one-shot handoff
+    PAIRS = clean.slice(0, 8).map(p => ({ fn: p.a.trim(), dv: p.b.trim() }));
+    const aL = (inst.side_a_label || 'A').trim(), bL = (inst.side_b_label || 'B').trim();
+    META = {
+      title: (inst.title || 'Card Match').trim(),
+      sub: 'flip two cards · pair each ' + aL.toLowerCase() + ' with its ' + bL.toLowerCase(),
+      aTag: aL, bTag: bL
+    };
+  } catch (e) { /* fall back to defaults */ }
+  document.getElementById('gameTitle').textContent = META.title;
+  document.getElementById('gameSub').textContent = META.sub;
+  document.title = 'Gamify — ' + META.title;
+})();
+
+// ---- ENGINE (subject-agnostic) ----
+const BASE=100, PENALTY=20;
+let deck=[], first=null, lock=false, score=0, streak=0, pairsFound=0, mismatches=0, flips=0;
+let startTime=null, timerId=null;
+
+const $=id=>document.getElementById(id);
+const board=$("board"), toastEl=$("toast");
+
+function sizeClass(t){ return t.length>26 ? "small" : t.length>12 ? "mid" : ""; }
+
+function buildDeck(){
+  deck=[];
+  PAIRS.forEach((p,i)=>{
+    deck.push({pairId:i, type:"fn", text:p.fn});
+    deck.push({pairId:i, type:"dv", text:p.dv});
+  });
+  for(let i=deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]];}
+}
+
+function esc(s){const d=document.createElement("div");d.textContent=s;return d.innerHTML;}
+
+function render(){
+  board.innerHTML="";
+  deck.forEach((c,idx)=>{
+    const card=document.createElement("div");
+    card.className="card"; card.dataset.idx=idx;
+    card.innerHTML=`
+      <div class="inner">
+        <div class="face back"></div>
+        <div class="face front">
+          <span class="tag ${c.type}">${esc(c.type==="fn"?META.aTag:META.bTag)}</span>
+          <span class="expr ${sizeClass(c.text)}">${esc(c.text)}</span>
+        </div>
+      </div>`;
+    card.addEventListener("click",()=>flip(idx,card));
+    board.appendChild(card);
+  });
+}
+
+function flip(idx,card){
+  if(lock||card.classList.contains("flipped")||card.classList.contains("matched"))return;
+  if(!startTime)startTimer();
+  card.classList.add("flipped");
+  flips++;
+  if(!first){ first={idx,card}; return; }
+  if(first.idx===idx)return;
+  lock=true;
+  const a=deck[first.idx], b=deck[idx];
+  const match = a.pairId===b.pairId && a.type!==b.type;
+  if(match) onMatch(first.card,card);
+  else onMiss(first.card,card);
+}
+
+function onMatch(c1,c2){
+  streak++;
+  const gained=BASE*streak;
+  score+=gained;
+  pairsFound++;
+  c1.classList.add("matched"); c2.classList.add("matched");
+  updateHUD();
+  toast(`+${gained}  ·  streak ×${streak}`);
+  first=null; lock=false;
+  if(pairsFound===PAIRS.length) setTimeout(win,500);
+}
+
+function onMiss(c1,c2){
+  score=Math.max(0,score-PENALTY);
+  streak=0; mismatches++;
+  c1.classList.add("wrong"); c2.classList.add("wrong");
+  updateHUD();
+  toast(`−${PENALTY}  ·  streak reset`, true);
+  setTimeout(()=>{
+    [c1,c2].forEach(c=>{c.classList.remove("flipped","wrong");});
+    first=null; lock=false;
+  },780);
+}
+
+function toast(msg,bad){
+  toastEl.textContent=msg;
+  toastEl.style.color = bad ? "var(--rose)" : "var(--gold)";
+  toastEl.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t=setTimeout(()=>toastEl.classList.remove("show"),900);
+}
+
+function updateHUD(){
+  $("score").textContent=score;
+  $("streak").textContent=streak;
+  $("mult").textContent="×"+(streak+1);
+  $("pairs").textContent=`${pairsFound}/${PAIRS.length}`;
+}
+
+function startTimer(){
+  startTime=Date.now();
+  timerId=setInterval(()=>{
+    const s=Math.floor((Date.now()-startTime)/1000);
+    $("time").textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+  },500);
+}
+
+function starCount(){ if(mismatches<=3)return 3; if(mismatches<=8)return 2; return 1; }
+
+function win(){
+  clearInterval(timerId);
+  const stars=starCount();
+  $("finalScore").textContent=score;
+  $("stars").innerHTML=[0,1,2].map(i=>`<span class="star ${i<stars?"on":""}">★</span>`).join("");
+  $("winTitle").textContent = stars===3 ? "Flawless recall!" : stars===2 ? "Nicely done!" : "Cleared!";
+  const s=Math.floor((Date.now()-startTime)/1000);
+  $("winStats").textContent=`${mismatches} misses · ${flips} flips · ${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+  $("overlay").classList.add("show");
+  confetti();
+}
+
+function reset(){
+  first=null; lock=false; score=0; streak=0; pairsFound=0; mismatches=0; flips=0;
+  startTime=null; clearInterval(timerId); $("time").textContent="0:00";
+  $("overlay").classList.remove("show");
+  updateHUD(); buildDeck(); render();
+}
+$("replay").addEventListener("click",reset);
+
+// ---- lightweight confetti (self-contained) ----
+function confetti(){
+  const cv=$("confetti"), ctx=cv.getContext&&cv.getContext("2d");
+  if(!ctx) return; // headless / no-canvas guard
+  cv.width=innerWidth; cv.height=innerHeight;
+  const colors=["#28e0c8","#f3c34d","#ff6b6b","#eaf6f2"];
+  let bits=Array.from({length:120},()=>({
+    x:Math.random()*cv.width, y:-20-Math.random()*cv.height*0.5,
+    r:4+Math.random()*5, c:colors[Math.floor(Math.random()*colors.length)],
+    vy:2+Math.random()*3, vx:-1+Math.random()*2, rot:Math.random()*6, vr:-.2+Math.random()*.4
+  }));
+  let frames=0;
+  (function loop(){
+    ctx.clearRect(0,0,cv.width,cv.height);
+    bits.forEach(b=>{
+      b.x+=b.vx; b.y+=b.vy; b.rot+=b.vr;
+      ctx.save(); ctx.translate(b.x,b.y); ctx.rotate(b.rot);
+      ctx.fillStyle=b.c; ctx.fillRect(-b.r,-b.r,b.r*2,b.r*1.4); ctx.restore();
+    });
+    if(frames++<220) requestAnimationFrame(loop); else ctx.clearRect(0,0,cv.width,cv.height);
+  })();
+}
+
+// boot
+reset();
+</script>
+</body>
+</html>
